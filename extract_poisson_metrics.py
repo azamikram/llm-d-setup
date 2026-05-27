@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import csv
+import glob
+import re
+import subprocess
+import urllib.request
+import urllib.parse
+import datetime
+import calendar
+
+# Attempt to import matplotlib for plotting (make it optional)
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    HAS_MATPLOTLIB = True
+except ImportError:
+    HAS_MATPLOTLIB = False
+
+# Constants for Google Managed Prometheus (GMP)
+SCRAPE_INTERVAL = 15
+SCRAPE_BUFFER = 2
+_gmp_token_cache = {"token": None}
+
+def get_gmp_token():
+    if _gmp_token_cache["token"] is None:
+        try:
+            _gmp_token_cache["token"] = subprocess.check_output(
+                ["gcloud", "auth", "print-access-token"],
+                stderr=subprocess.DEVNULL,
+            ).decode().strip()
+        except Exception as e:
+            print(f"Warning: Could not get gcloud personal auth token: {e}", file=sys.stderr)
+            print("GMP metric queries will be skipped. Ensure you have run: gcloud auth login", file=sys.stderr)
+            _gmp_token_cache["token"] = ""
+    return _gmp_token_cache["token"]
+
+def gmp_query(project, query, eval_time):
+    token = get_gmp_token()
+    if not token:
+        return 0.0
+    
+    gmp_url = f"https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/query"
+    params = urllib.parse.urlencode({"query": query, "time": str(int(eval_time))})
+    req = urllib.request.Request(
+        f"{gmp_url}?{params}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            payload = json.loads(r.read())
+        result = payload.get("data", {}).get("result", [])
+        if not result:
+            return 0.0
+        return float(result[0]["value"][1])
+    except Exception as e:
+        print(f"Warning: GMP query failed for metric: {query}. Error: {e}", file=sys.stderr)
+        return 0.0
+
+def get_eval_window(run_start, cumulative_offset, duration):
+    stage_start = run_start + int(cumulative_offset)
+    stage_end = stage_start + int(duration)
+    eval_time = stage_end + SCRAPE_INTERVAL + SCRAPE_BUFFER
+    window = eval_time - stage_start
+    return int(eval_time), int(window)
+
+def parse_stdout_log(results_dir, is_gcs=False):
+    stage_timings = {}
+    start_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run started')
+    end_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run completed')
+    
+    try:
+        lines_iterator = None
+        proc = None
+        if is_gcs:
+            log_url = f"{results_dir}/stdout.log"
+            try:
+                subprocess.check_call(["gsutil", "ls", log_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                proc = subprocess.Popen(["gsutil", "cat", log_url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                lines_iterator = proc.stdout
+            except subprocess.CalledProcessError:
+                return None
+        else:
+            log_path = os.path.join(results_dir, "stdout.log")
+            if not os.path.exists(log_path):
+                return None
+            lines_iterator = open(log_path, 'r')
+
+        if lines_iterator:
+            for line in lines_iterator:
+                start_match = start_pattern.search(line)
+                if start_match:
+                    dt_str, stage_str = start_match.groups()
+                    dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
+                    epoch = calendar.timegm(dt.utctimetuple())
+                    stage_num = int(stage_str)
+                    if stage_num not in stage_timings:
+                        stage_timings[stage_num] = {}
+                    stage_timings[stage_num]["start"] = epoch
+                    
+                end_match = end_pattern.search(line)
+                if end_match:
+                    dt_str, stage_str = end_match.groups()
+                    dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
+                    epoch = calendar.timegm(dt.utctimetuple())
+                    stage_num = int(stage_str)
+                    if stage_num not in stage_timings:
+                        stage_timings[stage_num] = {}
+                    stage_timings[stage_num]["end"] = epoch
+            
+            if not is_gcs:
+                lines_iterator.close()
+            else:
+                proc.wait()
+    except Exception as e:
+        print(f"Warning: Failed to parse stdout.log: {e}", file=sys.stderr)
+        return None
+                
+    return stage_timings
+
+def extract_metrics(results_dir, project=None, start_time=None, namespace="sample-ns"):
+    is_gcs = results_dir.startswith("gs://")
+    
+    # Determine run start timestamp
+    if start_time:
+        run_start = start_time
+        print(f"Using manually supplied run start timestamp: {run_start}")
+    else:
+        # Parse run start timestamp from directory name
+        dir_name = os.path.basename(os.path.normpath(results_dir))
+        match = re.search(r'inference-perf_(\d{10})_', dir_name)
+        if match:
+            run_start = int(match.group(1))
+            print(f"Detected run start timestamp from folder: {run_start}")
+        else:
+            if is_gcs:
+                match_gcs = re.search(r'_(\d{10})_', results_dir)
+                if match_gcs:
+                    run_start = int(match_gcs.group(1))
+                    print(f"Detected run start timestamp from GCS path: {run_start}")
+                else:
+                    import time
+                    run_start = int(time.time()) - 3600  # fallback to 1 hour ago
+                    print(f"Warning: Using fallback start timestamp (1 hour ago): {run_start}")
+            else:
+                run_start = int(os.path.getmtime(results_dir))
+                print(f"Warning: Using folder modification time as fallback run start: {run_start}")
+
+    # Parse stdout.log for exact stage timings
+    stage_timings = parse_stdout_log(results_dir, is_gcs)
+    if stage_timings:
+        print("Successfully parsed exact stage timings from stdout.log")
+
+    # Discover stage lifecycle metrics files
+    if is_gcs:
+        try:
+            listing = subprocess.check_output(
+                ["gsutil", "ls", f"{results_dir}/stage_*_lifecycle_metrics.json"],
+                stderr=subprocess.DEVNULL
+            ).decode().splitlines()
+            files = [f.strip() for f in listing if f.strip()]
+        except subprocess.CalledProcessError:
+            print(f"Error: No stage_*_lifecycle_metrics.json files found in GCS path '{results_dir}'", file=sys.stderr)
+            sys.exit(1)
+    else:
+        files = glob.glob(os.path.join(results_dir, "stage_*_lifecycle_metrics.json"))
+        if not files:
+            print(f"Error: No stage_*_lifecycle_metrics.json files found in '{results_dir}'", file=sys.stderr)
+            sys.exit(1)
+        
+    # Sort them by stage number
+    files.sort(key=lambda x: int(os.path.basename(x).split("_")[1]))
+    
+    stages = []
+    cumulative_offset = 0
+    
+    if project:
+        print(f"Initializing GMP client for GCP project: {project}...")
+        get_gmp_token()
+
+    for f in files:
+        stage_num = int(os.path.basename(f).split("_")[1])
+        
+        if is_gcs:
+            try:
+                content = subprocess.check_output(["gsutil", "cat", f], stderr=subprocess.DEVNULL)
+                data = json.loads(content)
+            except Exception as e:
+                print(f"Error reading file from GCS '{f}': {e}", file=sys.stderr)
+                continue
+        else:
+            with open(f, 'r') as file:
+                data = json.load(file)
+        
+        load_summary = data.get("load_summary", {})
+        successes = data.get("successes", {})
+        failures = data.get("failures", {})
+        
+        dispatched = load_summary.get("count", 0)
+        fail_count = failures.get("count", 0)
+        success_rate = ((dispatched - fail_count) / dispatched * 100) if dispatched > 0 else 0.0
+        
+        lat = successes.get("latency", {})
+        req_lat = lat.get("request_latency", {})
+        ttft = lat.get("time_to_first_token", {})
+        tpot = lat.get("time_per_output_token", {})
+        throughput = successes.get("throughput", {})
+        prompt_len = successes.get("prompt_len", {})
+        output_len = successes.get("output_len", {})
+        
+        duration = load_summary.get("send_duration", 0.0)
+        
+        # Core Client-side Metrics
+        stage_data = {
+            "Stage": stage_num,
+            "Target QPS": load_summary.get("requested_rate", 0.0),
+            "Achieved QPS": load_summary.get("achieved_rate", 0.0),
+            "Success Rate (%)": success_rate,
+            "TTFT p50 (s)": ttft.get("median", 0.0),
+            "TTFT p90 (s)": ttft.get("p90", 0.0),
+            "TTFT p95 (s)": ttft.get("p95", 0.0),
+            "TPOT p50 (ms)": tpot.get("median", 0.0) * 1000,
+            "TPOT p90 (ms)": tpot.get("p90", 0.0) * 1000,
+            "TPOT p95 (ms)": tpot.get("p95", 0.0) * 1000,
+            "E2E p50 (s)": req_lat.get("median", 0.0),
+            "E2E p90 (s)": req_lat.get("p90", 0.0),
+            "E2E p95 (s)": req_lat.get("p95", 0.0),
+            "Input t/s": throughput.get("input_tokens_per_sec", 0.0),
+            "Output t/s": throughput.get("output_tokens_per_sec", 0.0),
+            "Prompt Len p50": prompt_len.get("median", 0.0),
+            "Prompt Len p90": prompt_len.get("p90", 0.0),
+            "Output Len p50": output_len.get("median", 0.0),
+            "Output Len p90": output_len.get("p90", 0.0)
+        }
+        
+        # Query Server-side Metrics from GMP if project ID is supplied
+        eval_time, window = 0, 0
+        use_gmp = False
+        if project:
+            if stage_timings and stage_num in stage_timings and "start" in stage_timings[stage_num] and "end" in stage_timings[stage_num]:
+                eval_time = stage_timings[stage_num]["end"] + SCRAPE_INTERVAL + SCRAPE_BUFFER
+                window = eval_time - stage_timings[stage_num]["start"]
+                use_gmp = True
+            elif duration > 0:
+                eval_time, window = get_eval_window(run_start, cumulative_offset, duration)
+                use_gmp = True
+
+        if use_gmp:
+            # Queries (filtering specifically by namespace)
+            q_kv = f"avg(avg_over_time(vllm:kv_cache_usage_perc{{namespace=\"{namespace}\"}}[{window}s])) * 100"
+            q_kv_p90 = f"max(max_over_time(vllm:kv_cache_usage_perc{{namespace=\"{namespace}\"}}[{window}s])) * 100"
+            q_prefix = (
+                f"100 * sum(increase(vllm:prefix_cache_hits_total{{namespace=\"{namespace}\"}}[{window}s])) "
+                f"/ (sum(increase(vllm:prefix_cache_queries_total{{namespace=\"{namespace}\"}}[{window}s])) > 0)"
+            )
+            q_queue = f"sum(max_over_time(vllm:num_requests_waiting{{namespace=\"{namespace}\"}}[{window}s]))"
+            q_inflight = f"sum(avg_over_time(vllm:num_requests_running{{namespace=\"{namespace}\"}}[{window}s]))"
+            
+            # Querying...
+            stage_data["KV Cache Mean (%)"] = gmp_query(project, q_kv, eval_time)
+            stage_data["KV Cache Peak (%)"] = gmp_query(project, q_kv_p90, eval_time)
+            stage_data["Prefix Hit Rate (%)"] = gmp_query(project, q_prefix, eval_time)
+            stage_data["Backend Queue Size"] = gmp_query(project, q_queue, eval_time)
+            stage_data["Backend Concurrent"] = gmp_query(project, q_inflight, eval_time)
+        else:
+            # Fill placeholders
+            stage_data["KV Cache Mean (%)"] = 0.0
+            stage_data["KV Cache Peak (%)"] = 0.0
+            stage_data["Prefix Hit Rate (%)"] = 0.0
+            stage_data["Backend Queue Size"] = 0.0
+            stage_data["Backend Concurrent"] = 0.0
+
+        stages.append(stage_data)
+        # Accumulate elapsed run duration
+        cumulative_offset += duration
+        
+    return stages
+
+def save_csv(stages, csv_path):
+    if not stages:
+        return
+    headers = list(stages[0].keys())
+    with open(csv_path, 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=headers)
+        writer.writeheader()
+        writer.writerows(stages)
+
+def print_console_table(stages, has_gmp):
+    stages_ladder = [s for s in stages if s["Stage"] > 0]
+    if not stages_ladder:
+        return
+    
+    headers = [
+        "Stage", "Target QPS", "Achieved QPS", "Success%",
+        "TTFT p50", "TTFT p90", "TPOT p50", "TPOT p90",
+        "E2E p50", "E2E p90"
+    ]
+    
+    if has_gmp:
+        headers += ["KV Mean%", "KV Peak%", "Prefix Hit%"]
+    else:
+        headers += ["Output t/s", "Input t/s"]
+    
+    widths = {h: len(h) for h in headers}
+    for s in stages_ladder:
+        widths["Stage"] = max(widths["Stage"], len(str(s["Stage"])))
+        widths["Target QPS"] = max(widths["Target QPS"], len(f"{s['Target QPS']:.1f}"))
+        widths["Achieved QPS"] = max(widths["Achieved QPS"], len(f"{s['Achieved QPS']:.1f}"))
+        widths["Success%"] = max(widths["Success%"], len(f"{s['Success Rate (%)']:.1f}"))
+        widths["TTFT p50"] = max(widths["TTFT p50"], len(f"{s['TTFT p50 (s)']:.2f}s"))
+        widths["TTFT p90"] = max(widths["TTFT p90"], len(f"{s['TTFT p90 (s)']:.2f}s"))
+        widths["TPOT p50"] = max(widths["TPOT p50"], len(f"{s['TPOT p50 (ms)']:.1f}ms"))
+        widths["TPOT p90"] = max(widths["TPOT p90"], len(f"{s['TPOT p90 (ms)']:.1f}ms"))
+        widths["E2E p50"] = max(widths["E2E p50"], len(f"{s['E2E p50 (s)']:.1f}s"))
+        widths["E2E p90"] = max(widths["E2E p90"], len(f"{s['E2E p90 (s)']:.1f}s"))
+        if has_gmp:
+            widths["KV Mean%"] = max(widths["KV Mean%"], len(f"{s['KV Cache Mean (%)']:.1f}%"))
+            widths["KV Peak%"] = max(widths["KV Peak%"], len(f"{s['KV Cache Peak (%)']:.1f}%"))
+            widths["Prefix Hit%"] = max(widths["Prefix Hit%"], len(f"{s['Prefix Hit Rate (%)']:.1f}%"))
+        else:
+            widths["Output t/s"] = max(widths["Output t/s"], len(f"{s['Output t/s']:.0f}"))
+            widths["Input t/s"] = max(widths["Input t/s"], len(f"{s['Input t/s']:.0f}"))
+
+    header_row = " | ".join(f"{h:<{widths[h]}}" for h in headers)
+    separator_row = "-+-".join("-" * widths[h] for h in headers)
+    print("\n### Summary of Poisson Load Ladder Metrics (Stages 1-16)\n")
+    print(header_row)
+    print(separator_row)
+    
+    for s in stages_ladder:
+        row = [
+            f"{s['Stage']:<{widths['Stage']}}",
+            f"{s['Target QPS']:<{widths['Target QPS']}.1f}",
+            f"{s['Achieved QPS']:<{widths['Achieved QPS']}.1f}",
+            f"{s['Success Rate (%)']:<{widths['Success%']}.1f}%",
+            f"{s['TTFT p50 (s)']:<{widths['TTFT p50']}.2f}s",
+            f"{s['TTFT p90 (s)']:<{widths['TTFT p90']}.2f}s",
+            f"{s['TPOT p50 (ms)']:<{widths['TPOT p50']}.1f}ms",
+            f"{s['TPOT p90 (ms)']:<{widths['TPOT p90']}.1f}ms",
+            f"{s['E2E p50 (s)']:<{widths['E2E p50']}.1f}s",
+            f"{s['E2E p90 (s)']:<{widths['E2E p90']}.1f}s"
+        ]
+        if has_gmp:
+            row += [
+                f"{s['KV Cache Mean (%)']:<{widths['KV Mean%']}.1f}%",
+                f"{s['KV Cache Peak (%)']:<{widths['KV Peak%']}.1f}%",
+                f"{s['Prefix Hit Rate (%)']:<{widths['Prefix Hit%']}.1f}%"
+            ]
+        else:
+            row += [
+                f"{s['Output t/s']:<{widths['Output t/s']}.0f}",
+                f"{s['Input t/s']:<{widths['Input t/s']}.0f}"
+            ]
+        print(" | ".join(row))
+
+def plot_metrics(stages, output_dir, has_gmp):
+    if not HAS_MATPLOTLIB:
+        print("\nWarning: 'matplotlib' is not installed. Skipping comparative plot generation.", file=sys.stderr)
+        return
+
+    stages_ladder = [s for s in stages if s["Stage"] > 0]
+    x = [s["Target QPS"] for s in stages_ladder]
+    
+    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+    ax = axes.flatten()
+    
+    # Plot 1: Client E2E Latency & TTFT
+    ax[0].plot(x, [s["E2E p50 (s)"] for s in stages_ladder], "o-", label="E2E p50 (s)")
+    ax[0].plot(x, [s["E2E p90 (s)"] for s in stages_ladder], "x-", label="E2E p90 (s)")
+    ax[0].plot(x, [s["TTFT p50 (s)"] for s in stages_ladder], "s--", label="TTFT p50 (s)")
+    ax[0].plot(x, [s["TTFT p90 (s)"] for s in stages_ladder], "+--", label="TTFT p90 (s)")
+    ax[0].set_title("Client Latency vs Target QPS")
+    ax[0].set_xlabel("Target QPS")
+    ax[0].set_ylabel("Latency (seconds)")
+    ax[0].grid(True, alpha=0.3)
+    ax[0].legend()
+    
+    # Plot 2: Client TPOT
+    ax[1].plot(x, [s["TPOT p50 (ms)"] for s in stages_ladder], "o-", color="green", label="TPOT p50 (ms)")
+    ax[1].plot(x, [s["TPOT p90 (ms)"] for s in stages_ladder], "x-", color="red", label="TPOT p90 (ms)")
+    ax[1].set_title("Client Time-Per-Output-Token (TPOT)")
+    ax[1].set_xlabel("Target QPS")
+    ax[1].set_ylabel("TPOT (milliseconds)")
+    ax[1].grid(True, alpha=0.3)
+    ax[1].legend()
+    
+    # Plot 3: If GMP active: KV Cache & Prefix hits. Otherwise: Output/Input Throughput
+    if has_gmp:
+        ax[2].plot(x, [s["KV Cache Mean (%)"] for s in stages_ladder], "o-", color="blue", label="KV Cache Mean (%)")
+        ax[2].plot(x, [s["KV Cache Peak (%)"] for s in stages_ladder], "x--", color="cyan", label="KV Cache Peak (%)")
+        ax[2].plot(x, [s["Prefix Hit Rate (%)"] for s in stages_ladder], "s-.", color="magenta", label="Prefix Hit Rate (%)")
+        ax[2].set_title("KV Cache & Prefix hits vs Target QPS")
+        ax[2].set_xlabel("Target QPS")
+        ax[2].set_ylabel("Percentage (%)")
+        ax[2].grid(True, alpha=0.3)
+        ax[2].legend()
+    else:
+        ax[2].plot(x, [s["Output t/s"] for s in stages_ladder], "o-", color="blue", label="Output Tokens/s")
+        ax[2].plot(x, [s["Input t/s"] for s in stages_ladder], "x--", color="purple", label="Input Tokens/s")
+        ax[2].set_title("Token Throughput vs Target QPS")
+        ax[2].set_xlabel("Target QPS")
+        ax[2].set_ylabel("Tokens per Second")
+        ax[2].grid(True, alpha=0.3)
+        ax[2].legend()
+    
+    # Plot 4: QPS & Success Rate
+    ax3_twin = ax[3].twinx()
+    line1 = ax[3].plot(x, [s["Achieved QPS"] for s in stages_ladder], "o-", color="darkorange", label="Achieved QPS")
+    line2 = ax3_twin.plot(x, [s["Success Rate (%)"] for s in stages_ladder], "s--", color="crimson", label="Success Rate (%)")
+    ax[3].set_title("System Load & Success Rate")
+    ax[3].set_xlabel("Target QPS")
+    ax[3].set_ylabel("Achieved QPS")
+    ax3_twin.set_ylabel("Success Rate (%)")
+    ax[3].grid(True, alpha=0.3)
+    
+    # Combine legends
+    lns = line1 + line2
+    labs = [l.get_label() for l in lns]
+    ax[3].legend(lns, labs, loc=0)
+    
+    plt.tight_layout()
+    plot_path = os.path.join(output_dir, "poisson_ladder_metrics.png")
+    plt.savefig(plot_path, dpi=150, bbox_inches="tight")
+    print(f"Saved comparative plot to: {plot_path}")
+
+def show_usage():
+    print("Usage:", file=sys.stderr)
+    print("  python3 extract_poisson_metrics.py <results_directory_or_gcs_path> [--project <gcp_project>] [--namespace <kube_namespace>] [--start-time <timestamp>]", file=sys.stderr)
+    print("\nExample (local path):", file=sys.stderr)
+    print("  python3 extract_poisson_metrics.py ./my-results --project bobzetian-gke-dev --namespace sample-ns", file=sys.stderr)
+
+def main():
+    if len(sys.argv) < 2 or "--help" in sys.argv or "-h" in sys.argv:
+        show_usage()
+        sys.exit(1)
+        
+    results_dir = sys.argv[1].rstrip("/")
+    is_gcs = results_dir.startswith("gs://")
+    if not is_gcs and not os.path.exists(results_dir):
+        print(f"Error: Local directory '{results_dir}' does not exist.", file=sys.stderr)
+        sys.exit(1)
+        
+    project = None
+    if "--project" in sys.argv:
+        p_idx = sys.argv.index("--project")
+        if p_idx + 1 < len(sys.argv):
+            project = sys.argv[p_idx + 1]
+            
+    namespace = "sample-ns"
+    if "--namespace" in sys.argv:
+        ns_idx = sys.argv.index("--namespace")
+        if ns_idx + 1 < len(sys.argv):
+            namespace = sys.argv[ns_idx + 1]
+            
+    start_time = None
+    if "--start-time" in sys.argv:
+        st_idx = sys.argv.index("--start-time")
+        if st_idx + 1 < len(sys.argv):
+            try:
+                start_time = int(sys.argv[st_idx + 1])
+            except ValueError:
+                print(f"Error: --start-time must be a valid 10-digit integer, got '{sys.argv[st_idx + 1]}'", file=sys.stderr)
+                sys.exit(1)
+            
+    print(f"Extracting metrics from: {results_dir} (namespace: {namespace})")
+    stages = extract_metrics(results_dir, project, start_time, namespace)
+    
+    # Print Text Table
+    print_console_table(stages, has_gmp=(project is not None))
+    
+    # Determine local output folder for CSV and PNG (current directory if querying GCS)
+    output_dir = "." if is_gcs else results_dir
+    
+    # Save CSV
+    csv_path = os.path.join(output_dir, "extracted_ladder_metrics.csv")
+    save_csv(stages, csv_path)
+    print(f"\nSaved CSV report to: {csv_path}")
+    
+    # Generate plots
+    plot_metrics(stages, output_dir, has_gmp=(project is not None))
+
+if __name__ == "__main__":
+    main()

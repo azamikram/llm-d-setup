@@ -1,0 +1,13 @@
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: custom-epp-monitoring
+  namespace: sample-ns
+spec:
+  selector:
+    matchLabels:
+      inferencepool: custom-epp
+  endpoints:
+  - port: metrics
+    path: /metrics
+    interval: 15s
