@@ -237,7 +237,7 @@ cd "$(dirname "$(realpath -- $0)")" > /dev/null 2>&1
 _script_name="${0##*/}"
 _control_dir=$(realpath $(pwd)/)
 _root_dir=$(realpath "${_control_dir}/../")
-_uid=$(date +%s)
+_uid=${EXPERIMENT_ID:-$(date +%s)}
 _repeat=${LLMDBENCH_HARNESS_REPEAT:-1}
 
 #Parse command line arguments
@@ -539,29 +539,40 @@ for _run_idx in $(seq 1 $_repeat); do
     # Run pre-workload hook
     if [[ -n "${_pre_workload}" ]]; then
       announce "🔧 Running pre-workload hook..."
-      $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- bash -c "${_pre_workload}"
+      $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- sh -c "${_pre_workload}"
       if [[ $? -ne 0 ]]; then
         announce "⚠️ Warning: pre-workload hook failed for workload ${workload}."
       fi
     fi
 
     run_workload=$(cat <<RUN_WORKLOAD
-    # redirect to root fds so that kubectl logs can capture output
-    exec 1> >(tee /proc/1/fd/1 >&1)
-    exec 2> >(tee /proc/1/fd/2 >&2)
-
     export LLMDBENCH_RUN_EXPERIMENT_ID="${_run_experiment_id}"
-
-    ${HARNESS_EXECUTABLE} --harness="${harness_name}" --workload="${workload}"
+    
+    if command -v llm-d-benchmark.sh >/dev/null 2>&1; then
+      echo "   Using default harness helper llm-d-benchmark.sh..."
+      ( llm-d-benchmark.sh --harness="${harness_name}" --workload="${workload}" ; echo \$? > /tmp/harness_exit ) 2>&1 | tee /proc/1/fd/1
+      exit_code=\$(cat /tmp/harness_exit)
+      rm -f /tmp/harness_exit
+      exit \$exit_code
+    elif [ -f "/workspace/.venv/bin/inference-perf" ]; then
+      echo "   Harness helper not found. Executing /workspace/.venv/bin/inference-perf directly..."
+      ( /workspace/.venv/bin/inference-perf --config "/workspace/profiles/${harness_name}/${workload}.yaml" ; echo \$? > /tmp/harness_exit ) 2>&1 | tee /proc/1/fd/1
+      exit_code=\$(cat /tmp/harness_exit)
+      rm -f /tmp/harness_exit
+      exit \$exit_code
+    else
+      echo "❌ ERROR: Neither llm-d-benchmark.sh nor /workspace/.venv/bin/inference-perf was found in the container!" >&2
+      exit 1
+    fi
 RUN_WORKLOAD
     )
-    : | ${_timeout} $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- bash -c "$run_workload"
+    : | ${_timeout} $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- sh -c "$run_workload"
     res=$?
 
     # Save description metadata to results directory
     if [[ -n "$_description_text" || -n "$_description_keywords" ]]; then
       _results_dir=$(results_dir_name "$endpoint_stack_name" "$harness_name" "$_run_experiment_id")
-      $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- bash -c "cat > ${_results_dir}/description.yaml <<'DESCEOF'
+      $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- sh -c "cat > ${_results_dir}/description.yaml <<'DESCEOF'
 description:
   text: \"${_description_text}\"
   keywords: [${_description_keywords}]
@@ -571,7 +582,7 @@ DESCEOF"
     # Run post-workload hook
     if [[ -n "${_post_workload}" ]]; then
       announce "🔧 Running post-workload hook..."
-      $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- bash -c "${_post_workload}"
+      $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- sh -c "${_post_workload}"
       if [[ $? -ne 0 ]]; then
         announce "⚠️ Warning: post-workload hook failed for workload ${workload}."
       fi
@@ -612,7 +623,7 @@ python3 /workspace/analysis/aggregate_runs.py \
   --output "${RESULTS_DIR_PREFIX}/${_uid}_${workload}_aggregated"
 AGG_CMD
         )
-        $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- bash -c "$aggregate_cmd"
+        $control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- sh -c "$aggregate_cmd"
       else
         # Run aggregation locally
         python3 "$_aggregate_script" \

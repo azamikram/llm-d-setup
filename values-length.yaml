@@ -1,0 +1,93 @@
+inferenceExtension:
+  # 1. Custom Image Override
+  image:
+    registry: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference
+    repository: llm-d-inference-scheduler
+    tag: dev
+
+  replicas: 1
+  flags:
+    v: 4
+  monitoring:
+    prometheus:
+      auth:
+        enabled: false
+  failureMode: "FailOpen"
+
+  # 2. Port overrides for Routing HTTP requests through Envoy
+  extraServicePorts:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 8081
+
+  # 3. EPP Scheduler Plugins Configuration (Optimized Baseline Scorer)
+  pluginsConfigFile: "optimized-baseline-plugins.yaml"
+  pluginsCustomConfig:
+    optimized-baseline-plugins.yaml: |
+      apiVersion: inference.networking.x-k8s.io/v1alpha1
+      kind: EndpointPickerConfig
+      plugins:
+      - type: queue-scorer
+      - type: kv-cache-utilization-scorer
+      - type: prefix-cache-scorer
+        parameters:
+          weight: 0.5
+      - type: no-hit-lru-scorer
+      schedulingProfiles:
+      - name: default
+        plugins:
+        - pluginRef: queue-scorer
+          weight: 2
+        - pluginRef: kv-cache-utilization-scorer
+          weight: 2
+        - pluginRef: prefix-cache-scorer
+          weight: 3
+        - pluginRef: no-hit-lru-scorer
+          weight: 2
+
+  # 4. Resource sizing optimized for high-throughput scheduling
+  resources:
+    requests:
+      cpu: "4"
+      memory: 8Gi
+    limits:
+      memory: 16Gi
+
+  # 5. Envoy Sidecar configuration for EPP proxying
+  sidecar:
+    args:
+      - "--service-node"
+      - "envoy-sidecar"
+      - "--log-level"
+      - "warn"
+      - "--concurrency"
+      - "8"
+      - "--drain-strategy"
+      - "immediate"
+      - "--drain-time-s"
+      - "60"
+      - "-c"
+      - "/etc/envoy/envoy.yaml"
+    resources:
+      requests:
+        cpu: "4"
+        memory: 8Gi
+      limits:
+        memory: 16Gi
+
+  tracing:
+    enabled: true
+    otelExporterEndpoint: "http://otel-collector:4317"
+    sampling:
+      sampler: "parentbased_traceidratio"
+      samplerArg: "1.0"
+
+# 6. Connect EPP to your Model Server pool
+inferencePool:
+  modelServerProtocol: http
+  modelServers:
+    matchLabels:
+      # Ensure your vLLM/SGLang model server pods are labeled with this key/value
+      # so EPP knows which backend servers to route to.
+      llm-d.ai/guide: "optimized-baseline"
