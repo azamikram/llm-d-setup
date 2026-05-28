@@ -517,6 +517,49 @@ if [ "${harness_wait_timeout}" -eq 0 ]; then
 else
   _timeout="timeout ${harness_wait_timeout}s"
 fi
+# 2.5. Patch harness container to prune per-request JSON details
+# ========================================================
+announce "🔧 Patching harness container for high-speed report serialization..."
+patch_script=$(cat <<'EOF'
+import os
+import re
+file_path = "/workspace/inference_perf/reportgen/base.py"
+if os.path.exists(file_path):
+    with open(file_path, "r") as f:
+        content = f.read()
+    prune_helper = """
+def prune_info(info):
+    try:
+        d = info.model_dump()
+        if "response_metrics" in d and d["response_metrics"]:
+            d["response_metrics"]["response_chunks"] = []
+            d["response_metrics"]["chunk_times"] = []
+            d["response_metrics"]["output_token_times"] = []
+        return d
+    except Exception:
+        return None
+"""
+    if "def prune_info" not in content:
+        content = content.replace("if report_config.request_lifecycle.per_request:", prune_helper + "\n        if report_config.request_lifecycle.per_request:")
+    old_block = """                        "request": metric.request_data,
+                        "response": metric.response_data,
+                        "info": metric.info.model_dump() if metric.info else None,"""
+    new_block = """                        "request": "",
+                        "response": "",
+                        "info": prune_info(metric.info) if metric.info else None,"""
+    if old_block in content:
+        content = content.replace(old_block, new_block)
+        with open(file_path, "w") as f:
+            f.write(content)
+        print("✅ Successfully patched base.py to prune per-request metrics detail!")
+    else:
+        print("⚠️ Warning: Could not find the exact serialization block in base.py to patch.")
+else:
+    print("❌ Error: base.py not found in container!")
+EOF
+)
+$control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- python3 -c "$patch_script"
+
 declare -a workloads
 while IFS= read -r workload; do
   workloads+=("$workload")
