@@ -2,11 +2,23 @@
 import json
 import sys
 import os
+import re
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-def parse_requests_json(json_path):
+def get_stage_0_duration(results_dir):
+    stage_0_path = os.path.join(results_dir, "stage_0_lifecycle_metrics.json")
+    if not os.path.exists(stage_0_path):
+        return 0.0
+    try:
+        with open(stage_0_path, "r") as f:
+            data = json.load(f)
+        return float(data.get("benchmark_time_seconds", 0.0))
+    except Exception:
+        return 0.0
+
+def parse_requests_json(json_path, exclude_warmup=True):
     if not os.path.exists(json_path):
         print(f"Error: File '{json_path}' not found.", file=sys.stderr)
         return [], []
@@ -18,6 +30,16 @@ def parse_requests_json(json_path):
         print(f"Error: Failed to load JSON '{json_path}': {e}", file=sys.stderr)
         return [], []
         
+    results_dir = os.path.dirname(json_path)
+    stage_0_duration = get_stage_0_duration(results_dir)
+    
+    # Establish monotonic start time of the entire benchmark
+    valid_starts = [r["start_time"] for r in requests if r.get("start_time") is not None]
+    if not valid_starts:
+        return [], []
+    first_request_start = min(valid_starts)
+    warmup_cutoff = first_request_start + stage_0_duration
+    
     total_tokens = []
     total_times = []
     
@@ -26,24 +48,36 @@ def parse_requests_json(json_path):
             continue
             
         try:
-            info = r.get("info", {})
-            req_metrics = info.get("request_metrics", {})
-            resp_metrics = info.get("response_metrics", {})
-            
-            text_metrics = req_metrics.get("text", {}) or {}
-            input_tokens = text_metrics.get("input_tokens")
-            if input_tokens is None:
-                input_tokens = info.get("input_tokens", 0)
-                
-            output_tokens = resp_metrics.get("output_tokens", 0)
-            
             start_time = r.get("start_time", 0)
-            end_time = r.get("end_time", 0)
-            duration = end_time - start_time
-            
-            if input_tokens > 0 and duration > 0:
-                total_tokens.append(input_tokens + output_tokens)
-                total_times.append(duration)
+            if exclude_warmup and start_time < warmup_cutoff:
+                continue
+                
+            # 1. Robust Prompt Length Parsing
+            input_tokens = r.get("input_tokens") or r.get("prompt_len") or r.get("prompt_tokens")
+            if input_tokens is None:
+                info = r.get("info", {}) or {}
+                req_metrics = info.get("request_metrics", {}) or {}
+                text_metrics = req_metrics.get("text", {}) or {}
+                input_tokens = text_metrics.get("input_tokens") or info.get("input_tokens")
+                
+            # 2. Robust Output Length Parsing
+            output_tokens = r.get("output_tokens") or r.get("output_len") or r.get("completion_tokens") or r.get("decode_tokens")
+            if output_tokens is None:
+                info = r.get("info", {}) or {}
+                resp_metrics = info.get("response_metrics", {}) or {}
+                output_tokens = resp_metrics.get("output_tokens")
+                
+            # 3. Latency Parsing
+            latency = r.get("latency_sec")
+            if latency is None:
+                end_time = r.get("end_time", 0)
+                latency = end_time - start_time
+                
+            if input_tokens is not None and output_tokens is not None and latency > 0:
+                total_len = int(input_tokens) + int(output_tokens)
+                if total_len > 0:
+                    total_tokens.append(total_len)
+                    total_times.append(latency)
         except Exception:
             pass
             
@@ -53,8 +87,11 @@ def main():
     # Detect Single vs Dual run based on the 2nd argument ending in .json
     is_dual = False
     if len(sys.argv) >= 4:
-        if sys.argv[2].endswith(".json") and os.path.exists(sys.argv[2]):
+        if sys.argv[2].endswith(".json"):
             is_dual = True
+            if not os.path.exists(sys.argv[2]):
+                print(f"❌ ERROR: The JSON file for Run B does not exist at:\n   '{sys.argv[2]}'\n   Please ensure you passed the full 'inference-perf_*' subdirectory path for Run B!", file=sys.stderr)
+                sys.exit(1)
             
     if is_dual:
         if len(sys.argv) < 4:
@@ -79,19 +116,19 @@ def main():
     
     # Parse and Plot Run A (Royal Blue)
     print(f"Parsing dataset A: {json_a}...")
-    tokens_a, times_a = parse_requests_json(json_a)
+    tokens_a, latencies_a = parse_requests_json(json_a)
     if not tokens_a:
-        print("Error: No valid data points found for Run A.", file=sys.stderr)
+        print("Error: No valid data points found for Run A. Ensure token counts (input_tokens/prompt_len and output_tokens/output_len) are enabled in inference-perf.", file=sys.stderr)
         sys.exit(1)
         
-    plt.scatter(tokens_a, times_a, alpha=0.3, color="royalblue", edgecolors="none", s=6, label=label_a)
+    plt.scatter(tokens_a, latencies_a, alpha=0.3, color="royalblue", edgecolors="none", s=6, label=label_a)
     
     # Parse and Plot Run B (Crimson) if present
     if is_dual:
         print(f"Parsing dataset B: {json_b}...")
-        tokens_b, times_b = parse_requests_json(json_b)
+        tokens_b, latencies_b = parse_requests_json(json_b)
         if tokens_b:
-            plt.scatter(tokens_b, times_b, alpha=0.3, color="crimson", edgecolors="none", s=6, label=label_b)
+            plt.scatter(tokens_b, latencies_b, alpha=0.3, color="crimson", edgecolors="none", s=6, label=label_b)
         else:
             print("Warning: No valid data points found for Run B. Skipping it.", file=sys.stderr)
             

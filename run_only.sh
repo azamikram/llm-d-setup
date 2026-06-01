@@ -517,48 +517,6 @@ if [ "${harness_wait_timeout}" -eq 0 ]; then
 else
   _timeout="timeout ${harness_wait_timeout}s"
 fi
-# 2.5. Patch harness container to prune per-request JSON details
-# ========================================================
-announce "🔧 Patching harness container for high-speed report serialization..."
-patch_script=$(cat <<'EOF'
-import os
-import re
-file_path = "/workspace/inference_perf/reportgen/base.py"
-if os.path.exists(file_path):
-    with open(file_path, "r") as f:
-        content = f.read()
-    prune_helper = """
-def prune_info(info):
-    try:
-        d = info.model_dump()
-        if "response_metrics" in d and d["response_metrics"]:
-            d["response_metrics"]["response_chunks"] = []
-            d["response_metrics"]["chunk_times"] = []
-            d["response_metrics"]["output_token_times"] = []
-        return d
-    except Exception:
-        return None
-"""
-    if "def prune_info" not in content:
-        content = content.replace("if report_config.request_lifecycle.per_request:", prune_helper + "\n        if report_config.request_lifecycle.per_request:")
-    old_block = """                        "request": metric.request_data,
-                        "response": metric.response_data,
-                        "info": metric.info.model_dump() if metric.info else None,"""
-    new_block = """                        "request": "",
-                        "response": "",
-                        "info": prune_info(metric.info) if metric.info else None,"""
-    if old_block in content:
-        content = content.replace(old_block, new_block)
-        with open(file_path, "w") as f:
-            f.write(content)
-        print("✅ Successfully patched base.py to prune per-request metrics detail!")
-    else:
-        print("⚠️ Warning: Could not find the exact serialization block in base.py to patch.")
-else:
-    print("❌ Error: base.py not found in container!")
-EOF
-)
-$control_kubectl exec -i ${_pod_name} -n ${harness_namespace} -- python3 -c "$patch_script"
 
 declare -a workloads
 while IFS= read -r workload; do
@@ -591,15 +549,20 @@ for _run_idx in $(seq 1 $_repeat); do
     run_workload=$(cat <<RUN_WORKLOAD
     export LLMDBENCH_RUN_EXPERIMENT_ID="${_run_experiment_id}"
     
+    _results_dir="${RESULTS_DIR_PREFIX}/inference-perf_${_run_experiment_id}"
+    mkdir -p "\${_results_dir}"
+    _log_file="\${_results_dir}/harness.log"
+    
+    echo "   Workload is running. Logs are being written silently to results directory: \${_log_file}"
+    echo "   Follow live progress in another terminal: kubectl logs -f ${_pod_name} -n ${harness_namespace}"
+    
     if command -v llm-d-benchmark.sh >/dev/null 2>&1; then
-      echo "   Using default harness helper llm-d-benchmark.sh..."
-      ( llm-d-benchmark.sh --harness="${harness_name}" --workload="${workload}" ; echo \$? > /tmp/harness_exit ) 2>&1 | tee /proc/1/fd/1
+      ( llm-d-benchmark.sh --harness="${harness_name}" --workload="${workload}" ; echo \$? > /tmp/harness_exit ) > "\${_log_file}" 2>&1
       exit_code=\$(cat /tmp/harness_exit)
       rm -f /tmp/harness_exit
       exit \$exit_code
     elif [ -f "/workspace/.venv/bin/inference-perf" ]; then
-      echo "   Harness helper not found. Executing /workspace/.venv/bin/inference-perf directly..."
-      ( /workspace/.venv/bin/inference-perf --config "/workspace/profiles/${harness_name}/${workload}.yaml" ; echo \$? > /tmp/harness_exit ) 2>&1 | tee /proc/1/fd/1
+      ( /workspace/.venv/bin/inference-perf --config "/workspace/profiles/${harness_name}/${workload}.yaml" ; echo \$? > /tmp/harness_exit ) > "\${_log_file}" 2>&1
       exit_code=\$(cat /tmp/harness_exit)
       rm -f /tmp/harness_exit
       exit \$exit_code

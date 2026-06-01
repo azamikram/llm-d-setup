@@ -110,9 +110,8 @@ RUN_FOLDER=$(find "${OUTPUT_DIR}/${EXPERIMENT_ID}" -mindepth 1 -maxdepth 1 -type
 if [ -n "$RUN_FOLDER" ]; then
   echo "   Found run folder: $RUN_FOLDER"
   echo "   Running extract_poisson_metrics.py..."
-  python3 "$SETUP_DIR/extract_poisson_metrics.py" "$RUN_FOLDER" --project bobzetian-gke-dev --namespace "$NAMESPACE"
-  echo "   Running extract_epp_metrics.py..."
-  python3 "$SETUP_DIR/extract_epp_metrics.py" "$RUN_FOLDER" --project bobzetian-gke-dev --namespace "$NAMESPACE"
+  python3 "$SETUP_DIR/extract_poisson_metrics.py" "$RUN_FOLDER" --project bobzetian-gke-dev --namespace "$NAMESPACE" > "$RUN_FOLDER/extract_poisson.log" 2>&1
+  python3 "$SETUP_DIR/extract_epp_metrics.py" "$RUN_FOLDER" --project bobzetian-gke-dev --namespace "$NAMESPACE" > "$RUN_FOLDER/extract_epp.log" 2>&1
   echo "✅ Metrics successfully extracted to CSV inside your run folder!"
 else
   echo "⚠️ Warning: Could not find the inference-perf run folder inside ${OUTPUT_DIR}/${EXPERIMENT_ID} to extract metrics."

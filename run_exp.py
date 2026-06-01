@@ -23,40 +23,66 @@ def get_latest_run_dir(usecase_dir):
     run_dirs.sort(key=get_timestamp, reverse=True)
     return run_dirs[0]
 
+def to_camel_case(name):
+    # Split by non-alphanumeric characters (e.g., underscores, hyphens)
+    words = re.split(r'[^a-zA-Z0-9]', name)
+    # Capitalize each word and join
+    return "".join(word.capitalize() for word in words if word)
+
 def main():
     setup_dir = os.path.dirname(os.path.realpath(__file__))
     results_dir = os.path.join(setup_dir, "results")
     
+    # 1. Determine Usecase Names (Default to length and absolute)
+    usecase_a = "ratio_only_scorer"
+    usecase_b = "cost_aware_scorer"
+    
+    if len(sys.argv) >= 3:
+        usecase_a = sys.argv[1]
+        usecase_b = sys.argv[2]
+        
+    # Convert to CamelCase for plotting legends and comparison folders
+    label_a = to_camel_case(usecase_a)
+    label_b = to_camel_case(usecase_b)
+    
+    print("==================================================================")
+    print(f"🚀 USE CASES REGISTERED FOR DYNAMIC RUN:")
+    print(f"   Usecase A: {usecase_a} (Legend label: {label_a})")
+    print(f"   Usecase B: {usecase_b} (Legend label: {label_b})")
+    print("==================================================================")
+    
     # Workload configuration to use
     workload_config = os.path.join(setup_dir, "bimodal-workload.yaml")
     
+    # 2. Run Experiment A
     print("==================================================================")
-    print("🚀 RUNNING EXPERIMENT A (Length)...")
+    print(f"🚀 RUNNING EXPERIMENT A ({label_a})...")
     print("==================================================================")
-    cmd_a = ["/usr/bin/env", "bash", "./run_usecase.sh", "-u", "length", "-c", workload_config]
+    cmd_a = ["/usr/bin/env", "bash", "./run_usecase.sh", "-u", usecase_a, "-c", workload_config]
     try:
         subprocess.run(cmd_a, cwd=setup_dir, check=True)
     except subprocess.CalledProcessError as e:
-        print(f"❌ Error: Experiment A failed: {e}", file=sys.stderr)
+        print(f"❌ Error: Experiment A ({usecase_a}) failed: {e}", file=sys.stderr)
         sys.exit(1)
     
     # Wait 15s for pods and services to fully tear down and settle
     print("   Waiting 15s for GKE state to settle...")
     time.sleep(15)
     
+    # 3. Run Experiment B
     print("==================================================================")
-    print("🚀 RUNNING EXPERIMENT B (Absolute)...")
+    print(f"🚀 RUNNING EXPERIMENT B ({label_b})...")
     print("==================================================================")
-    cmd_b = ["/usr/bin/env", "bash", "./run_usecase.sh", "-u", "absolute", "-c", workload_config]
+    cmd_b = ["/usr/bin/env", "bash", "./run_usecase.sh", "-u", usecase_b, "-c", workload_config]
     try:
         subprocess.run(cmd_b, cwd=setup_dir, check=True)
     except subprocess.CalledProcessError as e:
-        print(f"❌ Error: Experiment B failed: {e}", file=sys.stderr)
+        print(f"❌ Error: Experiment B ({usecase_b}) failed: {e}", file=sys.stderr)
         sys.exit(1)
     
-    # Find dynamic run paths
-    dir_a = os.path.join(results_dir, "length")
-    dir_b = os.path.join(results_dir, "absolute")
+    # 4. Find dynamic run paths
+    dir_a = os.path.join(results_dir, usecase_a)
+    dir_b = os.path.join(results_dir, usecase_b)
     
     path_a = get_latest_run_dir(dir_a)
     path_b = get_latest_run_dir(dir_b)
@@ -68,13 +94,20 @@ def main():
         print(f"Error: Could not find the latest run directory inside: {dir_b}", file=sys.stderr)
         sys.exit(1)
         
+    # 5. Establish Comparison Root Directory
+    comparison_name = f"{label_a}_vs_{label_b}"
+    comp_root = os.path.join(results_dir, "comparisons", comparison_name)
+    os.makedirs(comp_root, exist_ok=True)
+    
     print("==================================================================")
     print("📊 RUNNING DYNAMIC COMPARISON PIPELINE")
-    print(f"   Run A (Length):   {path_a}")
-    print(f"   Run B (Absolute): {path_b}")
+    print(f"   Run A ({label_a}):   {path_a}")
+    print(f"   Run B ({label_b}):   {path_b}")
+    print(f"   Comparison Root:  {comp_root}")
     print("==================================================================")
     
-    compare_cmd = ["/usr/bin/env", "bash", "./compare_ab.sh", path_a, path_b]
+    # Call compare_ab.sh passing: A_path, B_path, Comp_root, Label_A, Label_B
+    compare_cmd = ["/usr/bin/env", "bash", "./compare_ab.sh", path_a, path_b, comp_root, label_a, label_b]
     try:
         subprocess.run(compare_cmd, cwd=setup_dir, check=True)
     except subprocess.CalledProcessError as e:
@@ -82,7 +115,10 @@ def main():
         sys.exit(1)
         
     print("==================================================================")
-    print("✅ ALL EXPERIMENTS AND COMPARISONS COMPLETED SUCCESSFULLY!")
+    print(f"✅ ALL EXPERIMENTS AND COMPARISONS COMPLETED SUCCESSFULLY!")
+    print(f"   Comparison Root:  {comp_root}")
+    print(f"   Figures Saved In: {comp_root}/figures/")
+    print(f"   Text Table Saved: {comp_root}/compare.log")
     print("==================================================================")
 
 if __name__ == "__main__":

@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+import json
+import sys
+import os
+import glob
+import re
+import numpy as np
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+def get_stage_0_duration(results_dir):
+    stage_0_path = os.path.join(results_dir, "stage_0_lifecycle_metrics.json")
+    if not os.path.exists(stage_0_path):
+        return 0.0
+    try:
+        with open(stage_0_path, "r") as f:
+            data = json.load(f)
+        return float(data.get("benchmark_time_seconds", 0.0))
+    except Exception:
+        return 0.0
+
+def get_stage_timings(results_dir, first_request_start):
+    # Find all stage_*_lifecycle_metrics.json files
+    stage_files = glob.glob(os.path.join(results_dir, "stage_*_lifecycle_metrics.json"))
+    if not stage_files:
+        return {}
+        
+    stage_files.sort(key=lambda x: int(os.path.basename(x).split("_")[1]))
+    
+    # Parse interval from config.yaml (default to 30.0)
+    interval = 30.0
+    config_path = os.path.join(results_dir, "config.yaml")
+    if os.path.exists(config_path):
+        try:
+            with open(config_path, 'r') as f:
+                content = f.read()
+                match = re.search(r'interval:\s*([\d.]+)', content)
+                if match:
+                    interval = float(match.group(1))
+        except Exception:
+            pass
+            
+    stage_timings = {}
+    current_time = first_request_start
+    
+    for f in stage_files:
+        stage_id = int(os.path.basename(f).split("_")[1])
+        try:
+            with open(f, 'r') as j:
+                data = json.load(j)
+            duration = float(data.get("benchmark_time_seconds", 0.0))
+        except Exception:
+            continue
+            
+        start_t = current_time
+        end_t = start_t + duration
+        
+        stage_timings[stage_id] = {
+            "start": start_t,
+            "end": end_t,
+            "duration": duration
+        }
+        # Next stage starts after cool-down interval
+        current_time = end_t + interval
+        
+    return stage_timings
+
+def extract_metrics_from_requests(requests, start_time_limit=0.0, end_time_limit=float('inf'), min_prompt_len=None, max_prompt_len=None):
+    e2e_list = []
+    ttft_list = []
+    tpot_list = []
+    
+    for r in requests:
+        if r.get("error") is not None:
+            continue
+            
+        try:
+            start_time = r.get("start_time", 0)
+            if start_time < start_time_limit or start_time > end_time_limit:
+                continue
+                
+            # 1. Robust Prompt Length Filtering
+            prompt_len = r.get("input_tokens") or r.get("prompt_len") or r.get("prompt_tokens")
+            if prompt_len is None:
+                info = r.get("info", {}) or {}
+                req_metrics = info.get("request_metrics", {}) or {}
+                text_metrics = req_metrics.get("text", {}) or {}
+                prompt_len = text_metrics.get("input_tokens") or info.get("input_tokens")
+                
+            if prompt_len is not None:
+                prompt_len = int(prompt_len)
+                if min_prompt_len is not None and prompt_len < min_prompt_len:
+                    continue
+                if max_prompt_len is not None and prompt_len >= max_prompt_len:
+                    continue
+            
+            # 2. E2E Latency (seconds)
+            e2e = r.get("latency_sec")
+            if e2e is None:
+                end_time = r.get("end_time", 0)
+                e2e = end_time - start_time
+                
+            # 3. TTFT (seconds)
+            ttft = r.get("ttft_sec")
+            if ttft is None:
+                info = r.get("info", {}) or {}
+                resp_metrics = info.get("response_metrics", {}) or {}
+                output_token_times = resp_metrics.get("output_token_times", []) or []
+                if len(output_token_times) > 0:
+                    ttft = output_token_times[0] - start_time
+            
+            # 4. TPOT (milliseconds)
+            tpot_sec = r.get("tpot_sec")
+            tpot = None
+            if tpot_sec is not None:
+                tpot = tpot_sec * 1000.0
+            else:
+                info = r.get("info", {}) or {}
+                resp_metrics = info.get("response_metrics", {}) or {}
+                output_tokens = resp_metrics.get("output_tokens", 0)
+                output_token_times = resp_metrics.get("output_token_times", []) or []
+                if len(output_token_times) > 0 and output_tokens > 1:
+                    gen_duration_sec = r.get("end_time", 0) - output_token_times[0]
+                    if gen_duration_sec >= 0:
+                        tpot = (gen_duration_sec / (output_tokens - 1)) * 1000.0
+            
+            if e2e is not None and e2e > 0:
+                e2e_list.append(e2e)
+            if ttft is not None and ttft >= 0:
+                ttft_list.append(ttft)
+            if tpot is not None and tpot >= 0:
+                tpot_list.append(tpot)
+        except Exception:
+            pass
+            
+    return e2e_list, ttft_list, tpot_list
+
+def plot_cdf(ax, data, label, color, linestyle="-"):
+    if not data:
+        return
+    sorted_data = np.sort(data)
+    y = np.arange(1, len(sorted_data) + 1) / len(sorted_data)
+    ax.plot(sorted_data, y, label=label, color=color, linestyle=linestyle, linewidth=2)
+
+def generate_cdf_figure(e2e_a, ttft_a, tpot_a, e2e_b, ttft_b, tpot_b, label_a, label_b, is_dual, title_prefix, output_path):
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    colors = {"a": "royalblue", "b": "crimson"}
+    
+    # E2E
+    plot_cdf(axes[0], e2e_a, label_a, colors["a"])
+    if is_dual:
+        plot_cdf(axes[0], e2e_b, label_b, colors["b"], linestyle="--")
+    axes[0].set_title(f"{title_prefix} E2E Latency CDF")
+    axes[0].set_xlabel("Latency (seconds)")
+    axes[0].set_ylabel("Probability")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+    
+    # TTFT
+    plot_cdf(axes[1], ttft_a, label_a, colors["a"])
+    if is_dual:
+        plot_cdf(axes[1], ttft_b, label_b, colors["b"], linestyle="--")
+    axes[1].set_title(f"{title_prefix} TTFT CDF")
+    axes[1].set_xlabel("TTFT (seconds)")
+    axes[1].set_ylabel("Probability")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+    
+    # TPOT
+    plot_cdf(axes[2], tpot_a, label_a, colors["a"])
+    if is_dual:
+        plot_cdf(axes[2], tpot_b, label_b, colors["b"], linestyle="--")
+    axes[2].set_title(f"{title_prefix} TPOT CDF")
+    axes[2].set_xlabel("TPOT (ms)")
+    axes[2].set_ylabel("Probability")
+    axes[2].grid(True, alpha=0.3)
+    axes[2].legend()
+    
+    plt.tight_layout()
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved CDF plot to: {output_path}")
+
+def main():
+    # 1. Constant Default Threshold
+    DEFAULT_BIMODAL_THRESHOLD = 500
+    threshold = DEFAULT_BIMODAL_THRESHOLD
+    
+    # 2. Dynamic CLI override parsing
+    if "--threshold" in sys.argv:
+        t_idx = sys.argv.index("--threshold")
+        if t_idx + 1 < len(sys.argv):
+            try:
+                threshold = int(sys.argv[t_idx + 1])
+                sys.argv.pop(t_idx + 1)
+                sys.argv.pop(t_idx)
+            except ValueError:
+                print(f"❌ ERROR: --threshold must be an integer, got '{sys.argv[t_idx + 1]}'", file=sys.stderr)
+                sys.exit(1)
+                
+    # Detect Single vs Dual run
+    is_dual = False
+    if len(sys.argv) >= 4:
+        if sys.argv[2].endswith(".json"):
+            is_dual = True
+            if not os.path.exists(sys.argv[2]):
+                print(f"❌ ERROR: The JSON file for Run B does not exist at:\n   '{sys.argv[2]}'\n   Please ensure you passed the full 'inference-perf_*' subdirectory path for Run B!", file=sys.stderr)
+                sys.exit(1)
+            
+    if is_dual:
+        if len(sys.argv) < 4:
+            print("Usage (Dual): python3 plot_cdf_latencies.py <json_a> <json_b> <output_png> [label_a] [label_b] [--threshold <val>]", file=sys.stderr)
+            sys.exit(1)
+        json_a = sys.argv[1]
+        json_b = sys.argv[2]
+        output_png = sys.argv[3]
+        label_a = sys.argv[4] if len(sys.argv) > 4 else "Run A"
+        label_b = sys.argv[5] if len(sys.argv) > 5 else "Run B"
+    else:
+        if len(sys.argv) < 3:
+            print("Usage (Single): python3 plot_cdf_latencies.py <json_a> <output_png> [label_a] [--threshold <val>]", file=sys.stderr)
+            sys.exit(1)
+        json_a = sys.argv[1]
+        json_b = None
+        output_png = sys.argv[2]
+        label_a = sys.argv[3] if len(sys.argv) > 3 else "Run A"
+        
+    # 1. Load raw datasets
+    print(f"Loading dataset A: {json_a}...")
+    with open(json_a, 'r') as f:
+        requests_a = json.load(f)
+        
+    requests_b = []
+    if is_dual:
+        print(f"Loading dataset B: {json_b}...")
+        with open(json_b, 'r') as f:
+            requests_b = json.load(f)
+            
+    dir_a = os.path.dirname(json_a)
+    dir_b = os.path.dirname(json_b) if is_dual else None
+    
+    # 2. Establish Monotonic Start & Warmup Cutoffs
+    starts_a = [r["start_time"] for r in requests_a if r.get("start_time") is not None]
+    first_start_a = min(starts_a) if starts_a else 0.0
+    stage_0_dur_a = get_stage_0_duration(dir_a)
+    warmup_cutoff_a = first_start_a + stage_0_dur_a
+    
+    first_start_b = 0.0
+    warmup_cutoff_b = 0.0
+    if is_dual:
+        starts_b = [r["start_time"] for r in requests_b if r.get("start_time") is not None]
+        first_start_b = min(starts_b) if starts_b else 0.0
+        stage_0_dur_b = get_stage_0_duration(dir_b)
+        warmup_cutoff_b = first_start_b + stage_0_dur_b
+        
+    # Determine base names for split size folders
+    base_dir = os.path.dirname(output_png)
+    base_name = os.path.basename(output_png)
+    name_no_ext, ext = os.path.splitext(base_name)
+        
+    # 3. OVERALL CDF curves
+    print("📊 Generating overall CDF curves (Excluding Warmup)...")
+    e2e_a, ttft_a, tpot_a = extract_metrics_from_requests(requests_a, start_time_limit=warmup_cutoff_a)
+    e2e_b, ttft_b, tpot_b = [], [], []
+    if is_dual:
+        e2e_b, ttft_b, tpot_b = extract_metrics_from_requests(requests_b, start_time_limit=warmup_cutoff_b)
+    generate_cdf_figure(e2e_a, ttft_a, tpot_a, e2e_b, ttft_b, tpot_b, label_a, label_b, is_dual, "Overall", output_png)
+    
+    # 4. SHORT Requests CDF curves (prompt < threshold tokens)
+    print(f"📊 Generating SHORT requests CDF curves (prompt < {threshold} tokens)...")
+    short_e2e_a, short_ttft_a, short_tpot_a = extract_metrics_from_requests(
+        requests_a, start_time_limit=warmup_cutoff_a, max_prompt_len=threshold
+    )
+    short_e2e_b, short_ttft_b, short_tpot_b = [], [], []
+    if is_dual:
+        short_e2e_b, short_ttft_b, short_tpot_b = extract_metrics_from_requests(
+            requests_b, start_time_limit=warmup_cutoff_b, max_prompt_len=threshold
+        )
+    out_path_short = os.path.join(base_dir, f"{name_no_ext}_short{ext}")
+    generate_cdf_figure(
+        short_e2e_a, short_ttft_a, short_tpot_a,
+        short_e2e_b, short_ttft_b, short_tpot_b,
+        label_a, label_b, is_dual, f"Short (Prompt < {threshold})", out_path_short
+    )
+    
+    # 5. LONG Requests CDF curves (prompt >= threshold tokens)
+    print(f"📊 Generating LONG requests CDF curves (prompt >= {threshold} tokens)...")
+    long_e2e_a, long_ttft_a, long_tpot_a = extract_metrics_from_requests(
+        requests_a, start_time_limit=warmup_cutoff_a, min_prompt_len=threshold
+    )
+    long_e2e_b, long_ttft_b, long_tpot_b = [], [], []
+    if is_dual:
+        long_e2e_b, long_ttft_b, long_tpot_b = extract_metrics_from_requests(
+            requests_b, start_time_limit=warmup_cutoff_b, min_prompt_len=threshold
+        )
+    out_path_long = os.path.join(base_dir, f"{name_no_ext}_long{ext}")
+    generate_cdf_figure(
+        long_e2e_a, long_ttft_a, long_tpot_a,
+        long_e2e_b, long_ttft_b, long_tpot_b,
+        label_a, label_b, is_dual, f"Long (Prompt >= {threshold})", out_path_long
+    )
+    
+    # 6. PER-STAGE CDFs
+    print("📊 Extracting stage-level timings...")
+    timings_a = get_stage_timings(dir_a, first_start_a)
+    timings_b = get_stage_timings(dir_b, first_start_b) if is_dual else {}
+    
+    active_stages = [s for s in timings_a.keys() if s > 0]
+    if active_stages:
+        stages_dir = os.path.join(base_dir, "stages")
+        os.makedirs(stages_dir, exist_ok=True)
+        
+        for stage_id in active_stages:
+            print(f"   -> Generating CDF overlays for Stage {stage_id}...")
+            limits_a = timings_a[stage_id]
+            limits_b = timings_b[stage_id] if (is_dual and stage_id in timings_b) else None
+            
+            # 6.1. OVERALL Stage CDF
+            stage_e2e_a, stage_ttft_a, stage_tpot_a = extract_metrics_from_requests(
+                requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"]
+            )
+            stage_e2e_b, stage_ttft_b, stage_tpot_b = [], [], []
+            if limits_b:
+                stage_e2e_b, stage_ttft_b, stage_tpot_b = extract_metrics_from_requests(
+                    requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"]
+                )
+            stage_output_path = os.path.join(stages_dir, f"stage_{stage_id}_cdfs.png")
+            generate_cdf_figure(
+                stage_e2e_a, stage_ttft_a, stage_tpot_a,
+                stage_e2e_b, stage_ttft_b, stage_tpot_b,
+                label_a, label_b, is_dual, f"Stage {stage_id} Overall", stage_output_path
+            )
+            
+            # 6.2. SHORT Stage CDF (< threshold)
+            short_stage_e2e_a, short_stage_ttft_a, short_stage_tpot_a = extract_metrics_from_requests(
+                requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"], max_prompt_len=threshold
+            )
+            short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b = [], [], []
+            if limits_b:
+                short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b = extract_metrics_from_requests(
+                    requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"], max_prompt_len=threshold
+                )
+            stage_output_path_short = os.path.join(stages_dir, f"stage_{stage_id}_cdfs_short.png")
+            generate_cdf_figure(
+                short_stage_e2e_a, short_stage_ttft_a, short_stage_tpot_a,
+                short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b,
+                label_a, label_b, is_dual, f"Stage {stage_id} Short (<{threshold})", stage_output_path_short
+            )
+            
+            # 6.3. LONG Stage CDF (>= threshold)
+            long_stage_e2e_a, long_stage_ttft_a, long_stage_tpot_a = extract_metrics_from_requests(
+                requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"], min_prompt_len=threshold
+            )
+            long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b = [], [], []
+            if limits_b:
+                long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b = extract_metrics_from_requests(
+                    requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"], min_prompt_len=threshold
+                )
+            stage_output_path_long = os.path.join(stages_dir, f"stage_{stage_id}_cdfs_long.png")
+            generate_cdf_figure(
+                long_stage_e2e_a, long_stage_ttft_a, long_stage_tpot_a,
+                long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b,
+                label_a, label_b, is_dual, f"Stage {stage_id} Long (>={threshold})", stage_output_path_long
+            )
+            
+    print("✅ All CDF generation completed successfully!")
+
+if __name__ == "__main__":
+    main()

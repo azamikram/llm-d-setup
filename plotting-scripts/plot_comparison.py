@@ -22,14 +22,64 @@ def read_csv(path):
             data.append(parsed_row)
     return data
 
+def plot_percentile_detailed(stages_a, stages_b, x_a, x_b, label_a, label_b, pct, output_path):
+    pct_lower = pct.lower()
+    col_ttft = f"TTFT {pct_lower} (s)"
+    col_tpot = f"TPOT {pct_lower} (ms)"
+    col_e2e = f"E2E {pct_lower} (s)"
+    
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    
+    color_a = "blue"
+    color_b = "red"
+    
+    def get_values(stages, col):
+        return [r.get(col, 0.0) for r in stages]
+        
+    # 1. TTFT
+    axes[0].plot(x_a, get_values(stages_a, col_ttft), "o-", color=color_a, label=f"{label_a} TTFT {pct}")
+    axes[0].plot(x_b, get_values(stages_b, col_ttft), "x--", color=color_b, label=f"{label_b} TTFT {pct}")
+    axes[0].set_title(f"TTFT Latency ({pct})")
+    axes[0].set_xlabel("Target QPS")
+    axes[0].set_ylabel("Latency (seconds)")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+    
+    # 2. TPOT
+    axes[1].plot(x_a, get_values(stages_a, col_tpot), "o-", color=color_a, label=f"{label_a} TPOT {pct}")
+    axes[1].plot(x_b, get_values(stages_b, col_tpot), "x--", color=color_b, label=f"{label_b} TPOT {pct}")
+    axes[1].set_title(f"TPOT ({pct})")
+    axes[1].set_xlabel("Target QPS")
+    axes[1].set_ylabel("TPOT (ms)")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+    
+    # 3. E2E
+    axes[2].plot(x_a, get_values(stages_a, col_e2e), "o-", color=color_a, label=f"{label_a} E2E {pct}")
+    axes[2].plot(x_b, get_values(stages_b, col_e2e), "x--", color=color_b, label=f"{label_b} E2E {pct}")
+    axes[2].set_title(f"E2E Latency ({pct})")
+    axes[2].set_xlabel("Target QPS")
+    axes[2].set_ylabel("Latency (seconds)")
+    axes[2].grid(True, alpha=0.3)
+    axes[2].legend()
+    
+    plt.tight_layout()
+    
+    dir_name = os.path.dirname(output_path)
+    if dir_name:
+        os.makedirs(dir_name, exist_ok=True)
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved comparative plot to: {output_path}")
+
 def main():
-    if len(sys.argv) < 3:
-        print("Usage: python3 plot_comparison.py <csv_a> <csv_b> <output_png> [label_a] [label_b]", file=sys.stderr)
+    if len(sys.argv) < 4:
+        print("Usage: python3 plot_comparison.py <csv_a> <csv_b> <output_base_path> [label_a] [label_b]", file=sys.stderr)
         sys.exit(1)
         
     csv_a = sys.argv[1]
     csv_b = sys.argv[2]
-    output_png = sys.argv[3]
+    output_base_path = sys.argv[3]
     label_a = sys.argv[4] if len(sys.argv) > 4 else "A"
     label_b = sys.argv[5] if len(sys.argv) > 5 else "B"
     
@@ -51,65 +101,16 @@ def main():
     x_a = [r["Target QPS"] for r in stages_a]
     x_b = [r["Target QPS"] for r in stages_b]
     
-    fig, axes = plt.subplots(2, 2, figsize=(15, 11))
-    ax = axes.flatten()
+    base_dir = os.path.dirname(output_base_path)
+    base_name = os.path.basename(output_base_path)
+    name_no_ext, ext = os.path.splitext(base_name)
     
-    # Colors
-    color_a_p50, color_a_p90 = "blue", "darkblue"
-    color_b_p50, color_b_p90 = "red", "darkred"
-    
-    # 1. TTFT Latency
-    ax[0].plot(x_a, [r["TTFT p50 (s)"] for r in stages_a], "o-", color=color_a_p50, label=f"{label_a} TTFT p50")
-    ax[0].plot(x_a, [r["TTFT p90 (s)"] for r in stages_a], "x-", color=color_a_p90, label=f"{label_a} TTFT p90")
-    ax[0].plot(x_b, [r["TTFT p50 (s)"] for r in stages_b], "o--", color=color_b_p50, label=f"{label_b} TTFT p50")
-    ax[0].plot(x_b, [r["TTFT p90 (s)"] for r in stages_b], "x--", color=color_b_p90, label=f"{label_b} TTFT p90")
-    ax[0].set_title("TTFT Latency vs Target QPS")
-    ax[0].set_xlabel("Target QPS")
-    ax[0].set_ylabel("Latency (seconds)")
-    ax[0].grid(True, alpha=0.3)
-    ax[0].legend()
-    
-    # 2. TPOT Latency
-    ax[1].plot(x_a, [r["TPOT p50 (ms)"] for r in stages_a], "o-", color=color_a_p50, label=f"{label_a} TPOT p50")
-    ax[1].plot(x_a, [r["TPOT p90 (ms)"] for r in stages_a], "x-", color=color_a_p90, label=f"{label_a} TPOT p90")
-    ax[1].plot(x_b, [r["TPOT p50 (ms)"] for r in stages_b], "o--", color=color_b_p50, label=f"{label_b} TPOT p50")
-    ax[1].plot(x_b, [r["TPOT p90 (ms)"] for r in stages_b], "x--", color=color_b_p90, label=f"{label_b} TPOT p90")
-    ax[1].set_title("TPOT vs Target QPS")
-    ax[1].set_xlabel("Target QPS")
-    ax[1].set_ylabel("TPOT (milliseconds)")
-    ax[1].grid(True, alpha=0.3)
-    ax[1].legend()
-    
-    # 3. Token Throughput (Output Tokens/s)
-    ax[2].plot(x_a, [r["Output t/s"] for r in stages_a], "o-", color="blue", label=f"{label_a} Output t/s")
-    ax[2].plot(x_b, [r["Output t/s"] for r in stages_b], "s--", color="red", label=f"{label_b} Output t/s")
-    ax[2].set_title("Token Output Throughput")
-    ax[2].set_xlabel("Target QPS")
-    ax[2].set_ylabel("Tokens per Second")
-    ax[2].grid(True, alpha=0.3)
-    ax[2].legend()
-    
-    # 4. Cache hit rates & KV Cache footprints
-    ax3_twin = ax[3].twinx()
-    line1 = ax[3].plot(x_a, [r["Prefix Hit Rate (%)"] for r in stages_a], "o-", color="blue", label=f"{label_a} Prefix Hit Rate")
-    line2 = ax[3].plot(x_b, [r["Prefix Hit Rate (%)"] for r in stages_b], "x--", color="red", label=f"{label_b} Prefix Hit Rate")
-    line3 = ax3_twin.plot(x_a, [r["KV Cache Mean (%)"] for r in stages_a], "s-.", color="cyan", label=f"{label_a} KV Cache Mean")
-    line4 = ax3_twin.plot(x_b, [r["KV Cache Mean (%)"] for r in stages_b], "s--", color="orange", label=f"{label_b} KV Cache Mean")
-    
-    ax[3].set_title("Prefix Cache Hits vs KV Cache Footprint")
-    ax[3].set_xlabel("Target QPS")
-    ax[3].set_ylabel("Prefix Hit Rate (%)")
-    ax3_twin.set_ylabel("KV Cache Mean (%)")
-    ax[3].grid(True, alpha=0.3)
-    
-    # Combine legends
-    lns = line1 + line2 + line3 + line4
-    labs = [l.get_label() for l in lns]
-    ax[3].legend(lns, labs, loc=0)
-    
-    plt.tight_layout()
-    plt.savefig(output_png, dpi=150, bbox_inches="tight")
-    print(f"Saved comparative plot to: {output_png}")
+    percentiles = ["p50", "p90", "p99"]
+    for pct in percentiles:
+        out_name = f"{name_no_ext}_{pct}{ext}"
+        out_path = os.path.join(base_dir, out_name)
+        print(f"📊 Plotting comparative {pct.upper()} detailed curves...")
+        plot_percentile_detailed(stages_a, stages_b, x_a, x_b, label_a, label_b, pct.upper(), out_path)
 
 if __name__ == "__main__":
     main()
