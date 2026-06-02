@@ -32,7 +32,8 @@ inferenceExtension:
       - type: kv-cache-utilization-scorer
       - type: prefix-cache-scorer
         parameters:
-          weight: 0.5
+          prefixLengthWeight: 0.5
+          maxModelLen: 5000
       - type: no-hit-lru-scorer
       schedulingProfiles:
       - name: default
