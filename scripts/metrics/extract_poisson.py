@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import os
 import sys
@@ -134,7 +135,10 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
         match = re.search(r'inference-perf_(\d{10})_', dir_name)
         if match:
             run_start = int(match.group(1))
-            print(f"Detected run start timestamp from folder: {run_start}")
+            print(f"Detected run start timestamp from folder (inference-perf_*): {run_start}")
+        elif re.match(r'^\d{10}$', dir_name):
+            run_start = int(dir_name)
+            print(f"Detected run start timestamp from folder (pure timestamp): {run_start}")
         else:
             if is_gcs:
                 match_gcs = re.search(r'_(\d{10})_', results_dir)
@@ -429,50 +433,41 @@ def plot_metrics(stages, output_dir, has_gmp):
     plt.savefig(plot_path, dpi=150, bbox_inches="tight")
     print(f"Saved comparative plot to: {plot_path}")
 
-def show_usage():
-    print("Usage:", file=sys.stderr)
-    print("  python3 extract_poisson_metrics.py <results_directory_or_gcs_path> [--project <gcp_project>] [--namespace <kube_namespace>] [--start-time <timestamp>]", file=sys.stderr)
-    print("\nExample (local path):", file=sys.stderr)
-    print("  python3 extract_poisson_metrics.py ./my-results --project bobzetian-gke-dev --namespace sample-ns", file=sys.stderr)
-
 def main():
-    if len(sys.argv) < 2 or "--help" in sys.argv or "-h" in sys.argv:
-        show_usage()
-        sys.exit(1)
-        
-    results_dir = sys.argv[1].rstrip("/")
+    parser = argparse.ArgumentParser(
+        description="Extract client-side metrics and optional GKE Prometheus metrics for a Poisson workload run."
+    )
+    parser.add_argument(
+        "results_dir",
+        help="Path to the local results directory or GCS bucket path (gs://...)"
+    )
+    parser.add_argument(
+        "--project",
+        help="GCP Project ID where GKE cluster is running (optional, required for Prometheus metrics)."
+    )
+    parser.add_argument(
+        "--namespace",
+        default="sample-ns",
+        help="Kubernetes namespace where model servers/EPP are deployed (default: sample-ns)."
+    )
+    parser.add_argument(
+        "--start-time",
+        type=int,
+        help="Optional 10-digit epoch timestamp to override the detected run start time."
+    )
+    
+    args = parser.parse_args()
+    results_dir = args.results_dir.rstrip("/")
     is_gcs = results_dir.startswith("gs://")
     if not is_gcs and not os.path.exists(results_dir):
         print(f"Error: Local directory '{results_dir}' does not exist.", file=sys.stderr)
         sys.exit(1)
         
-    project = None
-    if "--project" in sys.argv:
-        p_idx = sys.argv.index("--project")
-        if p_idx + 1 < len(sys.argv):
-            project = sys.argv[p_idx + 1]
-            
-    namespace = "sample-ns"
-    if "--namespace" in sys.argv:
-        ns_idx = sys.argv.index("--namespace")
-        if ns_idx + 1 < len(sys.argv):
-            namespace = sys.argv[ns_idx + 1]
-            
-    start_time = None
-    if "--start-time" in sys.argv:
-        st_idx = sys.argv.index("--start-time")
-        if st_idx + 1 < len(sys.argv):
-            try:
-                start_time = int(sys.argv[st_idx + 1])
-            except ValueError:
-                print(f"Error: --start-time must be a valid 10-digit integer, got '{sys.argv[st_idx + 1]}'", file=sys.stderr)
-                sys.exit(1)
-            
-    print(f"Extracting metrics from: {results_dir} (namespace: {namespace})")
-    stages = extract_metrics(results_dir, project, start_time, namespace)
+    print(f"Extracting metrics from: {results_dir} (namespace: {args.namespace})")
+    stages = extract_metrics(results_dir, args.project, args.start_time, args.namespace)
     
     # Print Text Table
-    print_console_table(stages, has_gmp=(project is not None))
+    print_console_table(stages, has_gmp=(args.project is not None))
     
     # Determine local output folder for CSV and PNG (current directory if querying GCS)
     output_dir = "." if is_gcs else results_dir
@@ -483,7 +478,7 @@ def main():
     print(f"\nSaved CSV report to: {csv_path}")
     
     # Generate plots
-    plot_metrics(stages, output_dir, has_gmp=(project is not None))
+    plot_metrics(stages, output_dir, has_gmp=(args.project is not None))
 
 if __name__ == "__main__":
     main()

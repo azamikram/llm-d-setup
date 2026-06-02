@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import os
 import sys
@@ -125,7 +126,10 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
         match = re.search(r'inference-perf_(\d{10})_', dir_name)
         if match:
             run_start = int(match.group(1))
-            print(f"Detected run start timestamp from folder: {run_start}")
+            print(f"Detected run start timestamp from folder (inference-perf_*): {run_start}")
+        elif re.match(r'^\d{10}$', dir_name):
+            run_start = int(dir_name)
+            print(f"Detected run start timestamp from folder (pure timestamp): {run_start}")
         else:
             if is_gcs:
                 match_gcs = re.search(r'_(\d{10})_', results_dir)
@@ -230,7 +234,7 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             )
             
             # 5. EPP Pool Metrics (Average KV Cache & Queue Size seen by EPP)
-            q_epp_kv = f"avg(avg_over_time(inference_pool_average_kv_cache_utilization{{namespace=\"{namespace}\"}}[{window}s]))"
+            q_epp_kv = f"avg(avg_over_time(inference_pool_average_kv_cache_utilization{{namespace=\"{namespace}\"}}[{window}s])) * 100"
             q_epp_queue = f"avg(avg_over_time(inference_pool_average_queue_size{{namespace=\"{namespace}\"}}[{window}s]))"
 
             # Querying GMP...
@@ -316,46 +320,39 @@ def print_console_table(stages):
         ]
         print(" | ".join(row))
 
-def show_usage():
-    print("Usage:", file=sys.stderr)
-    print("  python3 extract_epp_metrics.py <results_directory_or_gcs_path> --project <gcp_project> [--namespace <kube_namespace>] [--start-time <timestamp>]", file=sys.stderr)
-    print("\nExample (local path):", file=sys.stderr)
-    print("  python3 extract_epp_metrics.py ./my-results --project bobzetian-gke-dev --namespace sample-ns", file=sys.stderr)
-
 def main():
-    if len(sys.argv) < 2 or "--help" in sys.argv or "-h" in sys.argv or "--project" not in sys.argv:
-        show_usage()
-        sys.exit(1)
-        
-    results_dir = sys.argv[1].rstrip("/")
+    parser = argparse.ArgumentParser(
+        description="Extract EPP (Endpoint Picker) metrics from GKE Prometheus for a given run."
+    )
+    parser.add_argument(
+        "results_dir",
+        help="Path to the local results directory or GCS bucket path (gs://...)"
+    )
+    parser.add_argument(
+        "--project",
+        required=True,
+        help="GCP Project ID where GKE cluster is running (required for Prometheus queries)."
+    )
+    parser.add_argument(
+        "--namespace",
+        default="sample-ns",
+        help="Kubernetes namespace where EPP is deployed (default: sample-ns)."
+    )
+    parser.add_argument(
+        "--start-time",
+        type=int,
+        help="Optional 10-digit epoch timestamp to override the detected run start time."
+    )
+    
+    args = parser.parse_args()
+    results_dir = args.results_dir.rstrip("/")
     is_gcs = results_dir.startswith("gs://")
     if not is_gcs and not os.path.exists(results_dir):
         print(f"Error: Local directory '{results_dir}' does not exist.", file=sys.stderr)
         sys.exit(1)
         
-    project = None
-    p_idx = sys.argv.index("--project")
-    if p_idx + 1 < len(sys.argv):
-        project = sys.argv[p_idx + 1]
-            
-    namespace = "sample-ns"
-    if "--namespace" in sys.argv:
-        ns_idx = sys.argv.index("--namespace")
-        if ns_idx + 1 < len(sys.argv):
-            namespace = sys.argv[ns_idx + 1]
-            
-    start_time = None
-    if "--start-time" in sys.argv:
-        st_idx = sys.argv.index("--start-time")
-        if st_idx + 1 < len(sys.argv):
-            try:
-                start_time = int(sys.argv[st_idx + 1])
-            except ValueError:
-                print(f"Error: --start-time must be a valid 10-digit integer, got '{sys.argv[st_idx + 1]}'", file=sys.stderr)
-                sys.exit(1)
-            
-    print(f"Extracting EPP metrics for experiment: {results_dir} (namespace: {namespace})")
-    stages = extract_metrics(results_dir, project, start_time, namespace)
+    print(f"Extracting EPP metrics for experiment: {results_dir} (namespace: {args.namespace})")
+    stages = extract_metrics(results_dir, args.project, args.start_time, args.namespace)
     
     # Print Text Table
     print_console_table(stages)

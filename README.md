@@ -1,34 +1,208 @@
-## Build custom EPP
+# LLM-D Performance Evaluation Testbed
 
-```bash
-export IMAGE_REGISTRY="us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference"
-make image-build-epp
-make image-push-epp
+This project is a performance evaluation testbed for comparing different scheduling policies (scorers) within the **Gateway API Inference Extension (GAIE)** in GKE, specifically optimized for Large Language Model (LLM) serving.
+
+It automates configuring EPP (Endpoint Picker Pod), launching workloads, collecting metrics from client-side and Google Managed Prometheus (GMP), and generating comparative reports.
+
+---
+
+## Directory Structure
+
+The project is organized as follows:
+
+```
+llm-d-setup/
+├── README.md                       # This file
+├── run_experiment.py               # Main Python orchestrator (runs full A/B test)
+├── configs/                        # All configurations
+│   ├── workloads/                  # Workload definitions (Poisson/bimodal load)
+│   │   ├── bimodal.yaml            # Standard mix of short/long requests
+│   │   ├── shared_prefix.yaml      # Focuses on shared system prompts
+│   │   └── shared_prefix_guide.yaml# Alternate shared prefix scenario
+│   ├── epp/                        # EPP (Endpoint Picker) configurations
+│   │   ├── custom-epp-deployment.yaml
+│   │   ├── podmonitoring.yaml      # Prometheus scraping config
+│   │   ├── values-cost_aware_scorer.yaml  # Config for cost-aware scheduler
+│   │   └── values-ratio_only_scorer.yaml  # Config for ratio-only scheduler
+│   └── infrastructure/             # Model server k8s manifests
+│       └── modelserver-deployment.yaml
+└── scripts/                        # Automation scripts
+    ├── run_usecase.sh              # Runs a single usecase (deploys, runs, extracts)
+    ├── compare_runs.sh             # Compares two finished runs and plots charts
+    ├── run_harness.sh              # Starts the benchmark harness pod
+    ├── metrics/                    # Telemetry extraction scripts
+    │   ├── extract_epp.py          # Pulls EPP metrics from GKE Prometheus
+    │   └── extract_poisson.py      # Pulls client-side latencies and basic GMP
+    └── plotting/                   # Python plotting and math libraries
+        ├── generate_comparison_table.py
+        ├── plot_latency_cdf.py
+        ├── plot_latency_by_qps.py
+        ├── plot_request_scatter.py
+        └── plot_token_length_breakdown.py
 ```
 
-## Deploy EPP
+---
+
+## Prerequisites
+
+1.  **GKE Cluster**: A running GKE cluster with GPUs enabled for LLM serving.
+2.  **kubectl & Helm (v3+)**: Configured to access your GKE cluster.
+3.  **gcloud SDK**: Authenticated (`gcloud auth login`) to query GKE Prometheus metrics.
+
+---
+
+## Environment Setup Guide
+
+Follow these steps to deploy the model servers and EPP scheduler into your GKE cluster from scratch.
+
+### Step 1: Configure Project Defaults
+Edit `configs/project.env` to match your GCP and GKE settings:
+```env
+PROJECT=your-gcp-project-id
+NAMESPACE=sample-ns
+RELEASE_NAME=custom
+GAIE_VERSION=v1.5.0
+```
+This file sets the default namespace and Helm variables for all setup commands and automation scripts.
+
+### Step 2: Deploy Model Servers
+Deploy the vLLM model servers (configured for Qwen3-32B on Nvidia H100 GPUs) using the provided manifest:
 
 ```bash
-# Define deployment variables
-export RELEASE_NAME="custom"
-export NAMESPACE="sample-ns"
-export GAIE_VERSION="v1.5.0"
+kubectl apply -f configs/infrastructure/modelserver-deployment.yaml -n sample-ns
+```
 
+> [!IMPORTANT]
+> The EPP scheduler routes traffic to model servers matching specific labels. If you use your own custom model server deployment, ensure your pods are labeled with `llm-d.ai/guide: optimized-baseline`, or update the `inferencePool.modelServers.matchLabels` section in your `configs/epp/values-*.yaml` configuration files to match your pod labels.
+
+### Step 3: Install Gateway API Inference Extension (EPP)
+Install the EPP standalone Helm chart using one of the scorer configs (e.g., `values-ratio_only_scorer.yaml` as the baseline):
+
+```bash
+# Load variables from configs/project.env
+source configs/project.env
+
+# Install EPP standalone Helm release
 helm install ${RELEASE_NAME} \
     oci://registry.k8s.io/gateway-api-inference-extension/charts/standalone \
-    -f ../llm-d-setup/custom-epp-deployment.yaml \
+    -f configs/epp/values-ratio_only_scorer.yaml \
     -n ${NAMESPACE} \
     --version ${GAIE_VERSION}
 ```
 
-## Deploy Model Server
-
+To verify EPP has deployed and successfully discovered your model server pods:
 ```bash
-kubectl apply -f modelserver-deployment.yaml -n ${NAMESPACE}
+# Check EPP pod status
+kubectl get pods -n ${NAMESPACE} -l app.kubernetes.io/name=gateway-api-inference-extension
+
+# Verify EPP service is created
+kubectl get service ${RELEASE_NAME}-epp -n ${NAMESPACE}
 ```
 
-## Send a dummy request
-```bash
-export IP=$(kubectl get service ${RELEASE_NAME}-epp -n ${NAMESPACE} -o jsonpath='{.spec.clusterIP}')
+### Step 4: Enable Pod Monitoring (For Metrics Collection)
+To allow the metrics collection scripts to pull scheduler performance telemetry (like scheduling latency, KV cache utilization, and prefix cache hits) from GKE Managed Prometheus, apply the PodMonitoring resource:
 
+```bash
+kubectl apply -f configs/epp/podmonitoring.yaml -n sample-ns
 ```
+
+---
+
+## Configuration (`configs/project.env`)
+
+To avoid providing GCP project IDs, namespaces, and Helm release details on every run, you can configure them in the central `configs/project.env` file:
+
+```env
+# configs/project.env
+PROJECT=your-gcp-project-id
+NAMESPACE=sample-ns
+RELEASE_NAME=custom
+GAIE_VERSION=v1.5.0
+```
+
+All scripts (`run_experiment.py` and `scripts/run_usecase.sh`) will automatically load these values as defaults. You can still override them at runtime using CLI flags.
+
+---
+
+## Running a Full A/B Experiment (Recommended)
+
+The easiest way to compare two scheduling policies is using the `run_experiment.py` orchestrator. By default, it runs a comparison between `ratio_only_scorer` and `cost_aware_scorer` using the bimodal workload.
+
+If you have configured `configs/project.env`, you can simply run:
+
+```bash
+# Runs A and B and compares them using defaults from project.env
+python3 run_experiment.py
+```
+
+You can also override any default at runtime:
+
+```bash
+# Override the GCP project and namespace for this specific run
+python3 run_experiment.py --project another-gcp-project --namespace custom-ns
+```
+
+### Useful CLI Arguments:
+*   `--usecase-a`: Helm values file suffix for Usecase A (default: `ratio_only_scorer`).
+*   `--usecase-b`: Helm values file suffix for Usecase B (default: `cost_aware_scorer`).
+*   `--config`: Path to workload config (default: `configs/workloads/bimodal.yaml`).
+*   `--project`: GCP Project ID (required to pull GKE Prometheus data).
+*   `--settle-time`: Wait time between experiments in seconds (default: `15`).
+*   `--dry-run`: Prints the commands that would be executed without running them.
+*   `--no-split`: Disables the Short/Long request splits in CDF plots, generating only the Overall CDF.
+
+---
+
+## Running Steps Independently
+
+For debugging or custom workflows, you can execute scripts individually.
+
+### 1. Run a Single Use Case
+Deploy EPP with a specific scorer, run a workload, and extract metrics:
+
+```bash
+# Usage: ./scripts/run_usecase.sh -u <usecase-name> [options]
+# Expects: configs/epp/values-<usecase-name>.yaml
+
+./scripts/run_usecase.sh \
+    -u ratio_only_scorer \
+    -c configs/workloads/bimodal.yaml \
+    -n sample-ns \
+    -p <gcp-project-id>
+```
+
+### 2. Extract Metrics from a Completed Run
+If you need to re-extract metrics from an existing run folder:
+
+```bash
+# Client-side and basic engine metrics
+python3 scripts/metrics/extract_poisson.py results/ratio_only_scorer/1780003350/inference-perf_... --project <gcp-project-id>
+
+# EPP detailed metrics (requires Prometheus)
+python3 scripts/metrics/extract_epp.py results/ratio_only_scorer/1780003350/inference-perf_... --project <gcp-project-id>
+```
+
+### 3. Compare Two Existing Runs
+Compare any two runs manually and generate plots:
+
+```bash
+# Usage: ./scripts/compare_runs.sh <path-to-run-a> <path-to-run-b> [options]
+
+./scripts/compare_runs.sh \
+    results/ratio_only_scorer/1780003350 \
+    results/cost_aware_scorer/1780003691 \
+    --label-a "Ratio Only" \
+    --label-b "Cost Aware" \
+    -o results/comparisons/my_manual_comparison
+```
+
+---
+
+## Outputs
+
+After a successful comparison, files are saved in a dynamic comparison directory that includes the labels and timestamps of both runs (e.g., `results/comparisons/RatioOnlyScorer_1780003350_vs_CostAwareScorer_1780003691/`):
+
+*   **`compare.log`**: A detailed terminal table comparing latency percentiles (p50, p90, p99), success rates, and throughput across all load stages.
+*   **`figures/length-latency.png`**: Scatter plot of input/output length vs. scheduling latency.
+*   **`figures/latency-cdfs.png`**: Cumulative Distribution Function (CDF) of request latencies.
+*   **`figures/detailed.png`**: Comparative bar charts of key metrics across load stages.

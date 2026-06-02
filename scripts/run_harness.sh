@@ -510,7 +510,8 @@ announce "ℹ️
 
   Note:
     Benchmark will continue to run even on time-out or connection failure.
-    Can follow progress by checking the logs (${control_kubectl} logs -f ${_pod_name} -n ${harness_namespace}).
+    Can follow progress by tailing the harness.log inside the pod.
+    (Specific commands will be printed when each workload starts)
 "
 if [ "${harness_wait_timeout}" -eq 0 ]; then
   _timeout=""
@@ -554,7 +555,7 @@ for _run_idx in $(seq 1 $_repeat); do
     _log_file="\${_results_dir}/harness.log"
     
     echo "   Workload is running. Logs are being written silently to results directory: \${_log_file}"
-    echo "   Follow live progress in another terminal: kubectl logs -f ${_pod_name} -n ${harness_namespace}"
+    echo "   Follow live progress in another terminal: kubectl exec -it ${_pod_name} -n ${harness_namespace} -- tail -f \${_log_file}"
     
     if command -v llm-d-benchmark.sh >/dev/null 2>&1; then
       ( llm-d-benchmark.sh --harness="${harness_name}" --workload="${workload}" ; echo \$? > /tmp/harness_exit ) > "\${_log_file}" 2>&1

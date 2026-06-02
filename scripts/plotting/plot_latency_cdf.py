@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import json
 import sys
 import os
@@ -184,49 +185,62 @@ def generate_cdf_figure(e2e_a, ttft_a, tpot_a, e2e_b, ttft_b, tpot_b, label_a, l
     print(f"Saved CDF plot to: {output_path}")
 
 def main():
-    # 1. Constant Default Threshold
-    DEFAULT_BIMODAL_THRESHOLD = 500
-    threshold = DEFAULT_BIMODAL_THRESHOLD
-    
-    # 2. Dynamic CLI override parsing
-    if "--threshold" in sys.argv:
-        t_idx = sys.argv.index("--threshold")
-        if t_idx + 1 < len(sys.argv):
-            try:
-                threshold = int(sys.argv[t_idx + 1])
-                sys.argv.pop(t_idx + 1)
-                sys.argv.pop(t_idx)
-            except ValueError:
-                print(f"❌ ERROR: --threshold must be an integer, got '{sys.argv[t_idx + 1]}'", file=sys.stderr)
-                sys.exit(1)
-                
-    # Detect Single vs Dual run
-    is_dual = False
-    if len(sys.argv) >= 4:
-        if sys.argv[2].endswith(".json"):
-            is_dual = True
-            if not os.path.exists(sys.argv[2]):
-                print(f"❌ ERROR: The JSON file for Run B does not exist at:\n   '{sys.argv[2]}'\n   Please ensure you passed the full 'inference-perf_*' subdirectory path for Run B!", file=sys.stderr)
-                sys.exit(1)
-            
-    if is_dual:
-        if len(sys.argv) < 4:
-            print("Usage (Dual): python3 plot_cdf_latencies.py <json_a> <json_b> <output_png> [label_a] [label_b] [--threshold <val>]", file=sys.stderr)
-            sys.exit(1)
-        json_a = sys.argv[1]
-        json_b = sys.argv[2]
-        output_png = sys.argv[3]
-        label_a = sys.argv[4] if len(sys.argv) > 4 else "Run A"
-        label_b = sys.argv[5] if len(sys.argv) > 5 else "Run B"
-    else:
-        if len(sys.argv) < 3:
-            print("Usage (Single): python3 plot_cdf_latencies.py <json_a> <output_png> [label_a] [--threshold <val>]", file=sys.stderr)
-            sys.exit(1)
-        json_a = sys.argv[1]
-        json_b = None
-        output_png = sys.argv[2]
-        label_a = sys.argv[3] if len(sys.argv) > 3 else "Run A"
-        
+    parser = argparse.ArgumentParser(
+        description="Plot latency CDFs (Overall, Short, Long) for one or two runs."
+    )
+    parser.add_argument(
+        "json_a",
+        help="Path to the per_request_lifecycle_metrics.json for Run A."
+    )
+    parser.add_argument(
+        "output_png",
+        help="Path to save the overall output PNG."
+    )
+    parser.add_argument(
+        "--json-b",
+        help="Optional path to the per_request_lifecycle_metrics.json for Run B (enables comparative dual-plot)."
+    )
+    parser.add_argument(
+        "--label-a",
+        default="Run A",
+        help="Label for Run A in legends (default: Run A)."
+    )
+    parser.add_argument(
+        "--label-b",
+        default="Run B",
+        help="Label for Run B in legends (default: Run B)."
+    )
+    parser.add_argument(
+        "--threshold",
+        type=int,
+        default=500,
+        help="Bimodal prompt length threshold in tokens to split Short/Long requests (default: 500)."
+    )
+    parser.add_argument(
+        "--no-split",
+        action="store_true",
+        help="Disable generating Short and Long split plots; only plot the Overall latency CDF."
+    )
+
+    args = parser.parse_args()
+
+    json_a = args.json_a
+    json_b = args.json_b
+    output_png = args.output_png
+    label_a = args.label_a
+    label_b = args.label_b
+    threshold = args.threshold
+    no_split = args.no_split
+
+    is_dual = json_b is not None
+
+    if not os.path.exists(json_a):
+        print(f"❌ ERROR: Run A file does not exist: '{json_a}'", file=sys.stderr)
+        sys.exit(1)
+    if is_dual and not os.path.exists(json_b):
+        print(f"❌ ERROR: Run B file does not exist: '{json_b}'", file=sys.stderr)
+        sys.exit(1)
+
     # 1. Load raw datasets
     print(f"Loading dataset A: {json_a}...")
     with open(json_a, 'r') as f:
@@ -268,40 +282,41 @@ def main():
         e2e_b, ttft_b, tpot_b = extract_metrics_from_requests(requests_b, start_time_limit=warmup_cutoff_b)
     generate_cdf_figure(e2e_a, ttft_a, tpot_a, e2e_b, ttft_b, tpot_b, label_a, label_b, is_dual, "Overall", output_png)
     
-    # 4. SHORT Requests CDF curves (prompt < threshold tokens)
-    print(f"📊 Generating SHORT requests CDF curves (prompt < {threshold} tokens)...")
-    short_e2e_a, short_ttft_a, short_tpot_a = extract_metrics_from_requests(
-        requests_a, start_time_limit=warmup_cutoff_a, max_prompt_len=threshold
-    )
-    short_e2e_b, short_ttft_b, short_tpot_b = [], [], []
-    if is_dual:
-        short_e2e_b, short_ttft_b, short_tpot_b = extract_metrics_from_requests(
-            requests_b, start_time_limit=warmup_cutoff_b, max_prompt_len=threshold
+    if not no_split:
+        # 4. SHORT Requests CDF curves (prompt < threshold tokens)
+        print(f"📊 Generating SHORT requests CDF curves (prompt < {threshold} tokens)...")
+        short_e2e_a, short_ttft_a, short_tpot_a = extract_metrics_from_requests(
+            requests_a, start_time_limit=warmup_cutoff_a, max_prompt_len=threshold
         )
-    out_path_short = os.path.join(base_dir, f"{name_no_ext}_short{ext}")
-    generate_cdf_figure(
-        short_e2e_a, short_ttft_a, short_tpot_a,
-        short_e2e_b, short_ttft_b, short_tpot_b,
-        label_a, label_b, is_dual, f"Short (Prompt < {threshold})", out_path_short
-    )
-    
-    # 5. LONG Requests CDF curves (prompt >= threshold tokens)
-    print(f"📊 Generating LONG requests CDF curves (prompt >= {threshold} tokens)...")
-    long_e2e_a, long_ttft_a, long_tpot_a = extract_metrics_from_requests(
-        requests_a, start_time_limit=warmup_cutoff_a, min_prompt_len=threshold
-    )
-    long_e2e_b, long_ttft_b, long_tpot_b = [], [], []
-    if is_dual:
-        long_e2e_b, long_ttft_b, long_tpot_b = extract_metrics_from_requests(
-            requests_b, start_time_limit=warmup_cutoff_b, min_prompt_len=threshold
+        short_e2e_b, short_ttft_b, short_tpot_b = [], [], []
+        if is_dual:
+            short_e2e_b, short_ttft_b, short_tpot_b = extract_metrics_from_requests(
+                requests_b, start_time_limit=warmup_cutoff_b, max_prompt_len=threshold
+            )
+        out_path_short = os.path.join(base_dir, f"{name_no_ext}_short{ext}")
+        generate_cdf_figure(
+            short_e2e_a, short_ttft_a, short_tpot_a,
+            short_e2e_b, short_ttft_b, short_tpot_b,
+            label_a, label_b, is_dual, f"Short (Prompt < {threshold})", out_path_short
         )
-    out_path_long = os.path.join(base_dir, f"{name_no_ext}_long{ext}")
-    generate_cdf_figure(
-        long_e2e_a, long_ttft_a, long_tpot_a,
-        long_e2e_b, long_ttft_b, long_tpot_b,
-        label_a, label_b, is_dual, f"Long (Prompt >= {threshold})", out_path_long
-    )
-    
+        
+        # 5. LONG Requests CDF curves (prompt >= threshold tokens)
+        print(f"📊 Generating LONG requests CDF curves (prompt >= {threshold} tokens)...")
+        long_e2e_a, long_ttft_a, long_tpot_a = extract_metrics_from_requests(
+            requests_a, start_time_limit=warmup_cutoff_a, min_prompt_len=threshold
+        )
+        long_e2e_b, long_ttft_b, long_tpot_b = [], [], []
+        if is_dual:
+            long_e2e_b, long_ttft_b, long_tpot_b = extract_metrics_from_requests(
+                requests_b, start_time_limit=warmup_cutoff_b, min_prompt_len=threshold
+            )
+        out_path_long = os.path.join(base_dir, f"{name_no_ext}_long{ext}")
+        generate_cdf_figure(
+            long_e2e_a, long_ttft_a, long_tpot_a,
+            long_e2e_b, long_ttft_b, long_tpot_b,
+            label_a, label_b, is_dual, f"Long (Prompt >= {threshold})", out_path_long
+        )
+        
     # 6. PER-STAGE CDFs
     print("📊 Extracting stage-level timings...")
     timings_a = get_stage_timings(dir_a, first_start_a)
@@ -333,38 +348,39 @@ def main():
                 label_a, label_b, is_dual, f"Stage {stage_id} Overall", stage_output_path
             )
             
-            # 6.2. SHORT Stage CDF (< threshold)
-            short_stage_e2e_a, short_stage_ttft_a, short_stage_tpot_a = extract_metrics_from_requests(
-                requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"], max_prompt_len=threshold
-            )
-            short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b = [], [], []
-            if limits_b:
-                short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b = extract_metrics_from_requests(
-                    requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"], max_prompt_len=threshold
+            if not no_split:
+                # 6.2. SHORT Stage CDF (< threshold)
+                short_stage_e2e_a, short_stage_ttft_a, short_stage_tpot_a = extract_metrics_from_requests(
+                    requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"], max_prompt_len=threshold
                 )
-            stage_output_path_short = os.path.join(stages_dir, f"stage_{stage_id}_cdfs_short.png")
-            generate_cdf_figure(
-                short_stage_e2e_a, short_stage_ttft_a, short_stage_tpot_a,
-                short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b,
-                label_a, label_b, is_dual, f"Stage {stage_id} Short (<{threshold})", stage_output_path_short
-            )
-            
-            # 6.3. LONG Stage CDF (>= threshold)
-            long_stage_e2e_a, long_stage_ttft_a, long_stage_tpot_a = extract_metrics_from_requests(
-                requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"], min_prompt_len=threshold
-            )
-            long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b = [], [], []
-            if limits_b:
-                long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b = extract_metrics_from_requests(
-                    requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"], min_prompt_len=threshold
+                short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b = [], [], []
+                if limits_b:
+                    short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b = extract_metrics_from_requests(
+                        requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"], max_prompt_len=threshold
+                    )
+                stage_output_path_short = os.path.join(stages_dir, f"stage_{stage_id}_cdfs_short.png")
+                generate_cdf_figure(
+                    short_stage_e2e_a, short_stage_ttft_a, short_stage_tpot_a,
+                    short_stage_e2e_b, short_stage_ttft_b, short_stage_tpot_b,
+                    label_a, label_b, is_dual, f"Stage {stage_id} Short (<{threshold})", stage_output_path_short
                 )
-            stage_output_path_long = os.path.join(stages_dir, f"stage_{stage_id}_cdfs_long.png")
-            generate_cdf_figure(
-                long_stage_e2e_a, long_stage_ttft_a, long_stage_tpot_a,
-                long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b,
-                label_a, label_b, is_dual, f"Stage {stage_id} Long (>={threshold})", stage_output_path_long
-            )
-            
+                
+                # 6.3. LONG Stage CDF (>= threshold)
+                long_stage_e2e_a, long_stage_ttft_a, long_stage_tpot_a = extract_metrics_from_requests(
+                    requests_a, start_time_limit=limits_a["start"], end_time_limit=limits_a["end"], min_prompt_len=threshold
+                )
+                long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b = [], [], []
+                if limits_b:
+                    long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b = extract_metrics_from_requests(
+                        requests_b, start_time_limit=limits_b["start"], end_time_limit=limits_b["end"], min_prompt_len=threshold
+                    )
+                stage_output_path_long = os.path.join(stages_dir, f"stage_{stage_id}_cdfs_long.png")
+                generate_cdf_figure(
+                    long_stage_e2e_a, long_stage_ttft_a, long_stage_tpot_a,
+                    long_stage_e2e_b, long_stage_ttft_b, long_stage_tpot_b,
+                    label_a, label_b, is_dual, f"Stage {stage_id} Long (>={threshold})", stage_output_path_long
+                )
+                
     print("✅ All CDF generation completed successfully!")
 
 if __name__ == "__main__":
