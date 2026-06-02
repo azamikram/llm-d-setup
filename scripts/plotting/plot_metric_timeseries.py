@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+import re
+import subprocess
+import urllib.request
+import urllib.parse
+import datetime
+import calendar
+
+# Attempt to import matplotlib for plotting
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    HAS_MATPLOTLIB = True
+except ImportError:
+    HAS_MATPLOTLIB = False
+
+# Constants for Google Managed Prometheus (GMP)
+SCRAPE_INTERVAL = 15
+_gmp_token_cache = {"token": None}
+
+def get_gmp_token():
+    if _gmp_token_cache["token"] is None:
+        try:
+            _gmp_token_cache["token"] = subprocess.check_output(
+                ["gcloud", "auth", "print-access-token"],
+                stderr=subprocess.DEVNULL,
+            ).decode().strip()
+        except Exception as e:
+            print(f"Warning: Could not get gcloud personal auth token: {e}", file=sys.stderr)
+            print("GMP metric queries will be skipped. Ensure you have run: gcloud auth login", file=sys.stderr)
+            _gmp_token_cache["token"] = ""
+    return _gmp_token_cache["token"]
+
+def gmp_query_range(project, query, start, end, step="15s"):
+    token = get_gmp_token()
+    if not token:
+        return None
+    
+    gmp_url = f"https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/query_range"
+    params = urllib.parse.urlencode({
+        "query": query,
+        "start": str(int(start)),
+        "end": str(int(end)),
+        "step": step
+    })
+    req = urllib.request.Request(
+        f"{gmp_url}?{params}",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            payload = json.loads(r.read())
+        
+        if payload.get("status") != "success":
+            print(f"Error: GMP query_range status was {payload.get('status')}", file=sys.stderr)
+            return None
+            
+        result = payload.get("data", {}).get("result", [])
+        if not result:
+            return None
+            
+        return result[0].get("values", [])
+    except Exception as e:
+        print(f"Warning: GMP query_range failed for metric: {query}. Error: {e}", file=sys.stderr)
+        return None
+
+def parse_log_for_timings(results_dir):
+    stage_timings = {}
+    start_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run started')
+    end_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run completed')
+    
+    # Try harness.log first, then stdout.log
+    log_files = ["harness.log", "stdout.log"]
+    log_path = None
+    for f in log_files:
+        path = os.path.join(results_dir, f)
+        if os.path.exists(path):
+            log_path = path
+            print(f"Found log file for timings: {log_path}")
+            break
+            
+    if not log_path:
+        print("Warning: Could not find harness.log or stdout.log for stage timings.", file=sys.stderr)
+        return None
+        
+    try:
+        with open(log_path, 'r') as file:
+            for line in file:
+                start_match = start_pattern.search(line)
+                if start_match:
+                    dt_str, stage_str = start_match.groups()
+                    dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
+                    epoch = calendar.timegm(dt.utctimetuple())
+                    stage_num = int(stage_str)
+                    if stage_num not in stage_timings:
+                        stage_timings[stage_num] = {}
+                    stage_timings[stage_num]["start"] = epoch
+                    
+                end_match = end_pattern.search(line)
+                if end_match:
+                    dt_str, stage_str = end_match.groups()
+                    dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
+                    epoch = calendar.timegm(dt.utctimetuple())
+                    stage_num = int(stage_str)
+                    if stage_num not in stage_timings:
+                        stage_timings[stage_num] = {}
+                    stage_timings[stage_num]["end"] = epoch
+    except Exception as e:
+        print(f"Warning: Failed to parse log: {e}", file=sys.stderr)
+        return None
+                
+    return stage_timings
+
+def plot_timeseries(values, stage_timings, output_path, metric_name, y_label):
+    if not values:
+        print("No values to plot.")
+        return
+        
+    start_time = float(values[0][0])
+    times = [(float(v[0]) - start_time) / 60.0 for v in values] # in minutes
+    y_vals = [float(v[1]) for v in values]
+    
+    plt.figure(figsize=(12, 6))
+    plt.plot(times, y_vals, label=metric_name, color='blue', linewidth=2)
+    
+    max_y = max(y_vals) if y_vals and max(y_vals) > 0 else 1.0
+    
+    # Draw stage boundaries
+    if stage_timings:
+        stages = sorted(stage_timings.keys())
+        for stage in stages:
+            st = stage_timings[stage]
+            if "start" in st:
+                t_start = (st["start"] - start_time) / 60.0
+                # Only draw if it's within our plot range
+                if 0 <= t_start <= times[-1]:
+                    plt.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
+                    plt.text(t_start + 0.05, max_y * 0.95, f"S{stage}", rotation=90, 
+                             verticalalignment='top', fontsize=8, color='gray')
+            if "end" in st:
+                t_end = (st["end"] - start_time) / 60.0
+                if 0 <= t_end <= times[-1]:
+                    plt.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
+                    
+    plt.xlabel("Time (minutes since run start)")
+    plt.ylabel(y_label)
+    plt.title(f"{metric_name} Over Time")
+    plt.grid(True, which="both", ls="-", alpha=0.2)
+    plt.legend()
+    
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=150)
+    plt.close()
+    print(f"Saved timeseries plot to: {output_path}")
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Query GMP and plot a time series for a specific metric over an experiment run."
+    )
+    parser.add_argument(
+        "results_dir",
+        help="Path to the local results directory (e.g., results/ratio_only_scorer/1780350802)"
+    )
+    parser.add_argument(
+        "--project",
+        required=True,
+        help="GCP Project ID where GKE cluster is running."
+    )
+    parser.add_argument(
+        "--namespace",
+        default="sample-ns",
+        help="Kubernetes namespace where EPP/model servers are deployed."
+    )
+    parser.add_argument(
+        "--metric",
+        default="epp_kv",
+        choices=["epp_kv", "epp_queue", "vllm_kv", "vllm_queue"],
+        help="Preset metric to plot (default: epp_kv)"
+    )
+    parser.add_argument(
+        "--custom-query",
+        help="Optional raw PromQL query to override the preset. Must not include time/window selectors."
+    )
+    parser.add_argument(
+        "--y-label",
+        help="Custom Y-axis label."
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        help="Custom output file path. If specified, overrides the default path."
+    )
+
+    args = parser.parse_args()
+    
+    if not HAS_MATPLOTLIB:
+        print("Error: matplotlib is required for this script. Please install it.", file=sys.stderr)
+        sys.exit(1)
+        
+    results_dir = args.results_dir.rstrip("/")
+    if not os.path.exists(results_dir):
+        print(f"Error: Directory '{results_dir}' does not exist.", file=sys.stderr)
+        sys.exit(1)
+        
+    # Parse stage timings
+    stage_timings = parse_log_for_timings(results_dir)
+    
+    # Determine start/end for query
+    if stage_timings:
+        stages = sorted(stage_timings.keys())
+        first_stage = stages[0]
+        last_stage = stages[-1]
+        
+        start_time = stage_timings[first_stage].get("start")
+        # Use end of last stage, or fallback to start + 1 hour if not completed
+        end_time = stage_timings[last_stage].get("end")
+        if not end_time:
+            end_time = stage_timings[last_stage].get("start") + 1800 # +30 mins fallback
+            
+        print(f"Detected run window: {datetime.datetime.fromtimestamp(start_time)} to {datetime.datetime.fromtimestamp(end_time)}")
+    else:
+        # Fallback to folder name as start time
+        dir_name = os.path.basename(os.path.normpath(results_dir))
+        if re.match(r'^\d{10}$', dir_name):
+            start_time = int(dir_name)
+            end_time = start_time + 3600 # +1 hour fallback
+            print(f"Using fallback run window based on folder name: {datetime.datetime.fromtimestamp(start_time)} to {datetime.datetime.fromtimestamp(end_time)}")
+        else:
+            # Fallback to mtime
+            start_time = int(os.path.getmtime(results_dir)) - 3600
+            end_time = start_time + 3600
+            print(f"Using fallback run window based on folder mtime: {datetime.datetime.fromtimestamp(start_time)} to {datetime.datetime.fromtimestamp(end_time)}")
+
+    # Define query based on preset or custom
+    query = ""
+    metric_name = ""
+    y_label = args.y_label or ""
+    
+    if args.custom_query:
+        query = args.custom_query
+        metric_name = "Custom Query"
+        y_label = y_label or "Value"
+    else:
+        if args.metric == "epp_kv":
+            query = f"avg(inference_pool_average_kv_cache_utilization{{namespace=\"{args.namespace}\"}}) * 100"
+            metric_name = "EPP Pool KV Cache Utilization"
+            y_label = y_label or "KV Cache Mean (%)"
+        elif args.metric == "epp_queue":
+            query = f"avg(inference_pool_average_queue_size{{namespace=\"{args.namespace}\"}})"
+            metric_name = "EPP Pool Average Queue Size"
+            y_label = y_label or "Average Queue Size"
+        elif args.metric == "vllm_kv":
+            query = f"avg(vllm:kv_cache_usage_perc{{namespace=\"{args.namespace}\"}}) * 100"
+            metric_name = "vLLM KV Cache Usage"
+            y_label = y_label or "KV Cache Usage (%)"
+        elif args.metric == "vllm_queue":
+            query = f"sum(vllm:num_requests_waiting{{namespace=\"{args.namespace}\"}})"
+            metric_name = "vLLM Total Waiting Requests"
+            y_label = y_label or "Waiting Requests"
+
+    print(f"Querying GMP with: {query}")
+    values = gmp_query_range(args.project, query, start_time, end_time, step="15s")
+    
+    if not values:
+        print("❌ Error: No metric data returned from GMP. Check your project ID, namespace, and if the metric exists for the time range.")
+        sys.exit(1)
+        
+    print(f"Successfully retrieved {len(values)} data points.")
+    
+    # Plot
+    if args.output:
+        output_path = args.output
+        # Ensure parent directory exists
+        parent_dir = os.path.dirname(os.path.abspath(output_path))
+        os.makedirs(parent_dir, exist_ok=True)
+    else:
+        output_filename = f"{args.metric}_timeseries.png"
+        if args.custom_query:
+            output_filename = "custom_metric_timeseries.png"
+        output_path = os.path.join(results_dir, output_filename)
+    
+    plot_timeseries(values, stage_timings, output_path, metric_name, y_label)
+
+if __name__ == "__main__":
+    main()

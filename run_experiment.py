@@ -206,6 +206,32 @@ def main():
         print(f"❌ Error: Could not find the latest run directory inside: {dir_b}", file=sys.stderr)
         sys.exit(1)
 
+    # Generate Time Series Plots for both usecases if GCP project is supplied for Prometheus
+    if args.project:
+        print("\n📈 Generating time-series plots for Usecase A...")
+        ts_cmd_a = [
+            "python3", "scripts/plotting/generate_all_timeseries.py",
+            path_a,
+            "--project", args.project,
+            "--namespace", args.namespace
+        ]
+        try:
+            subprocess.run(ts_cmd_a, cwd=setup_dir, check=True)
+        except subprocess.CalledProcessError as e:
+            print(f"⚠️ Warning: Failed to generate time-series plots for Usecase A: {e}", file=sys.stderr)
+
+        print("\n📈 Generating time-series plots for Usecase B...")
+        ts_cmd_b = [
+            "python3", "scripts/plotting/generate_all_timeseries.py",
+            path_b,
+            "--project", args.project,
+            "--namespace", args.namespace
+        ]
+        try:
+            subprocess.run(ts_cmd_b, cwd=setup_dir, check=True)
+        except subprocess.CalledProcessError as e:
+            print(f"⚠️ Warning: Failed to generate time-series plots for Usecase B: {e}", file=sys.stderr)
+
     # 4. Run Comparison
     ts_a = extract_timestamp(path_a)
     ts_b = extract_timestamp(path_b)
