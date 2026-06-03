@@ -563,7 +563,7 @@ for _run_idx in $(seq 1 $_repeat); do
       rm -f /tmp/harness_exit
       exit \$exit_code
     elif [ -f "/workspace/.venv/bin/inference-perf" ]; then
-      ( /workspace/.venv/bin/inference-perf --config "/workspace/profiles/${harness_name}/${workload}.yaml" ; echo \$? > /tmp/harness_exit ) > "\${_log_file}" 2>&1
+      ( /workspace/.venv/bin/inference-perf --config "/workspace/profiles/${harness_name}/${workload}.yaml" --storage.local_storage.path "\${_results_dir}" ; echo \$? > /tmp/harness_exit ) > "\${_log_file}" 2>&1
       exit_code=\$(cat /tmp/harness_exit)
       rm -f /tmp/harness_exit
       exit \$exit_code
