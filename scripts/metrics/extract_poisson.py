@@ -265,6 +265,7 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             )
             q_queue = f"sum(max_over_time(vllm:num_requests_waiting{{namespace=\"{namespace}\"}}[{window}s]))"
             q_inflight = f"sum(avg_over_time(vllm:num_requests_running{{namespace=\"{namespace}\"}}[{window}s]))"
+            q_vllm_cpu = f"avg(sum(rate(container_cpu_usage_seconds_total{{namespace=\"{namespace}\", container=\"modelserver\"}}[{window}s])) by (pod)) * 1000"
             
             # Querying...
             stage_data["KV Cache Mean (%)"] = gmp_query(project, q_kv, eval_time)
@@ -272,6 +273,7 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             stage_data["Prefix Hit Rate (%)"] = gmp_query(project, q_prefix, eval_time)
             stage_data["Backend Queue Size"] = gmp_query(project, q_queue, eval_time)
             stage_data["Backend Concurrent"] = gmp_query(project, q_inflight, eval_time)
+            stage_data["vLLM CPU (mcores)"] = gmp_query(project, q_vllm_cpu, eval_time)
         else:
             # Fill placeholders
             stage_data["KV Cache Mean (%)"] = 0.0
@@ -279,6 +281,7 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             stage_data["Prefix Hit Rate (%)"] = 0.0
             stage_data["Backend Queue Size"] = 0.0
             stage_data["Backend Concurrent"] = 0.0
+            stage_data["vLLM CPU (mcores)"] = 0.0
 
         stages.append(stage_data)
         # Accumulate elapsed run duration
@@ -307,7 +310,7 @@ def print_console_table(stages, has_gmp):
     ]
     
     if has_gmp:
-        headers += ["KV Mean%", "KV Peak%", "Prefix Hit%"]
+        headers += ["KV Mean%", "KV Peak%", "Prefix Hit%", "vLLM CPU"]
     else:
         headers += ["Output t/s", "Input t/s"]
     
@@ -327,6 +330,7 @@ def print_console_table(stages, has_gmp):
             widths["KV Mean%"] = max(widths["KV Mean%"], len(f"{s['KV Cache Mean (%)']:.1f}%"))
             widths["KV Peak%"] = max(widths["KV Peak%"], len(f"{s['KV Cache Peak (%)']:.1f}%"))
             widths["Prefix Hit%"] = max(widths["Prefix Hit%"], len(f"{s['Prefix Hit Rate (%)']:.1f}%"))
+            widths["vLLM CPU"] = max(widths["vLLM CPU"], len(f"{s['vLLM CPU (mcores)']:.0f}m"))
         else:
             widths["Output t/s"] = max(widths["Output t/s"], len(f"{s['Output t/s']:.0f}"))
             widths["Input t/s"] = max(widths["Input t/s"], len(f"{s['Input t/s']:.0f}"))
@@ -354,7 +358,8 @@ def print_console_table(stages, has_gmp):
             row += [
                 f"{s['KV Cache Mean (%)']:<{widths['KV Mean%']}.1f}%",
                 f"{s['KV Cache Peak (%)']:<{widths['KV Peak%']}.1f}%",
-                f"{s['Prefix Hit Rate (%)']:<{widths['Prefix Hit%']}.1f}%"
+                f"{s['Prefix Hit Rate (%)']:<{widths['Prefix Hit%']}.1f}%",
+                f"{s['vLLM CPU (mcores)']:<{widths['vLLM CPU']}.0f}m"
             ]
         else:
             row += [

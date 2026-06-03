@@ -44,6 +44,7 @@ def main():
         # vLLM Presets
         ("vllm_kv", True, None, "KV Cache Usage (%)", "vllm_kv_cache_usage.png"),
         ("vllm_queue", True, None, "Waiting Requests", "vllm_total_waiting_requests.png"),
+        ("active_replicas", True, None, "Replicas", "active_backend_replicas.png"),
         
         # Custom EPP Metrics
         ("epp_sched_latency_p90", False, 

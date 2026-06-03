@@ -236,6 +236,8 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             # 5. EPP Pool Metrics (Average KV Cache & Queue Size seen by EPP)
             q_epp_kv = f"avg(avg_over_time(inference_pool_average_kv_cache_utilization{{namespace=\"{namespace}\"}}[{window}s])) * 100"
             q_epp_queue = f"avg(avg_over_time(inference_pool_average_queue_size{{namespace=\"{namespace}\"}}[{window}s]))"
+            q_epp_cpu = f"sum(rate(container_cpu_usage_seconds_total{{namespace=\"{namespace}\", container=\"epp\"}}[{window}s])) * 1000"
+            q_epp_envoy_cpu = f"sum(rate(container_cpu_usage_seconds_total{{namespace=\"{namespace}\", container=\"envoy-sidecar\", pod=~\".*-epp-.*\"}}[{window}s])) * 1000"
 
             # Querying GMP...
             stage_data["EPP Req Total"] = gmp_query(project, q_epp_req, eval_time)
@@ -247,6 +249,8 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             stage_data["Prefix Cache Hit Rate (%)"] = gmp_query(project, q_prefix_hit, eval_time) * 100
             stage_data["EPP Pool KV Cache Mean (%)"] = gmp_query(project, q_epp_kv, eval_time)
             stage_data["EPP Pool Avg Queue Size"] = gmp_query(project, q_epp_queue, eval_time)
+            stage_data["EPP CPU (mcores)"] = gmp_query(project, q_epp_cpu, eval_time)
+            stage_data["EPP Envoy CPU (mcores)"] = gmp_query(project, q_epp_envoy_cpu, eval_time)
         else:
             # Fill placeholders if GMP is not used
             stage_data["EPP Req Total"] = 0.0
@@ -258,6 +262,8 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             stage_data["Prefix Cache Hit Rate (%)"] = 0.0
             stage_data["EPP Pool KV Cache Mean (%)"] = 0.0
             stage_data["EPP Pool Avg Queue Size"] = 0.0
+            stage_data["EPP CPU (mcores)"] = 0.0
+            stage_data["EPP Envoy CPU (mcores)"] = 0.0
 
         stages.append(stage_data)
         cumulative_offset += duration
@@ -281,7 +287,7 @@ def print_console_table(stages):
     headers = [
         "Stage", "Target QPS", "EPP Req", "EPP Err",
         "Sched Success", "Sched Fail", "Sched p50 (ms)", "Sched p90 (ms)",
-        "Prefix Hit%", "EPP KV Mean%", "EPP Queue"
+        "Prefix Hit%", "EPP KV Mean%", "EPP Queue", "EPP CPU", "EPP Envoy CPU"
     ]
     
     widths = {h: len(h) for h in headers}
@@ -297,6 +303,8 @@ def print_console_table(stages):
         widths["Prefix Hit%"] = max(widths["Prefix Hit%"], len(f"{s['Prefix Cache Hit Rate (%)']:.1f}%"))
         widths["EPP KV Mean%"] = max(widths["EPP KV Mean%"], len(f"{s['EPP Pool KV Cache Mean (%)']:.1f}%"))
         widths["EPP Queue"] = max(widths["EPP Queue"], len(f"{s['EPP Pool Avg Queue Size']:.1f}"))
+        widths["EPP CPU"] = max(widths["EPP CPU"], len(f"{s['EPP CPU (mcores)']:.0f}m"))
+        widths["EPP Envoy CPU"] = max(widths["EPP Envoy CPU"], len(f"{s['EPP Envoy CPU (mcores)']:.0f}m"))
 
     header_row = " | ".join(f"{h:<{widths[h]}}" for h in headers)
     separator_row = "-+-".join("-" * widths[h] for h in headers)
@@ -316,7 +324,9 @@ def print_console_table(stages):
             f"{s['Sched Latency p90 (ms)']:<{widths['Sched p90 (ms)']}.1f}ms",
             f"{s['Prefix Cache Hit Rate (%)']:<{widths['Prefix Hit%']}.1f}%",
             f"{s['EPP Pool KV Cache Mean (%)']:<{widths['EPP KV Mean%']}.1f}%",
-            f"{s['EPP Pool Avg Queue Size']:<{widths['EPP Queue']}.1f}"
+            f"{s['EPP Pool Avg Queue Size']:<{widths['EPP Queue']}.1f}",
+            f"{s['EPP CPU (mcores)']:<{widths['EPP CPU']}.0f}m",
+            f"{s['EPP Envoy CPU (mcores)']:<{widths['EPP Envoy CPU']}.0f}m"
         ]
         print(" | ".join(row))
 

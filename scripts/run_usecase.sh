@@ -119,6 +119,35 @@ kubectl rollout status "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE} --timeou
 echo "      Waiting 15s for GKE service endpoints to stabilize..."
 sleep 15
 
+# 2.5 Wait for vLLM Backends to be fully ready (all replicas ready)
+echo "[2.5/4] Verifying backend model server capacity..."
+VLLM_DEPLOYMENT=$(kubectl get deployment -n ${NAMESPACE} -l llm-d.ai/role=decode -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
+
+if [ -n "$VLLM_DEPLOYMENT" ]; then
+  TARGET_REPLICAS=$(kubectl get deployment ${VLLM_DEPLOYMENT} -n ${NAMESPACE} -o jsonpath='{.spec.replicas}' 2>/dev/null || echo 0)
+  TARGET_REPLICAS=${TARGET_REPLICAS:-0}
+  
+  if [ "$TARGET_REPLICAS" -gt 0 ]; then
+    echo "   Target capacity: $TARGET_REPLICAS replicas for deployment '$VLLM_DEPLOYMENT'"
+    while true; do
+      READY_REPLICAS=$(kubectl get deployment ${VLLM_DEPLOYMENT} -n ${NAMESPACE} -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
+      READY_REPLICAS=${READY_REPLICAS:-0}
+      
+      if [ "$READY_REPLICAS" -eq "$TARGET_REPLICAS" ]; then
+        echo "✅ All $TARGET_REPLICAS replicas are ready and healthy!"
+        break
+      else
+        echo "   ⏳ Waiting for vLLM backends to scale up... ($READY_REPLICAS/$TARGET_REPLICAS replicas ready). Retrying in 10s..."
+        sleep 10
+      fi
+    done
+  else
+    echo "⚠️ Warning: Target replicas for '$VLLM_DEPLOYMENT' is 0. Skipping capacity verification."
+  fi
+else
+  echo "⚠️ Warning: Could not detect vLLM decode deployment by label 'llm-d.ai/role=decode'. Skipping capacity verification."
+fi
+
 # 3. Run Workload
 OUTPUT_DIR="$RESULTS_ROOT_DIR/$USECASE"
 echo "[3/4] Running workload and saving to: $OUTPUT_DIR"
@@ -128,29 +157,95 @@ mkdir -p "$OUTPUT_DIR"
 export IP=$(kubectl get service ${RELEASE_NAME}-epp -n ${NAMESPACE} -o jsonpath='{.spec.clusterIP}')
 export NAMESPACE
 export BENCHMARK_PVC="${BENCHMARK_PVC:-}"
-export EXPERIMENT_ID=$(date +%s)
 
-# Resolve environment variables in config file using envsubst
-TMP_CONFIG=$(mktemp -t workload-config-XXXXXXXX.yaml)
-echo "   Resolving config placeholders using envsubst..."
-envsubst < "$CONFIG_FILE" > "$TMP_CONFIG"
+MAX_ATTEMPTS=2
+ATTEMPT=1
+SUCCESS=false
 
-# Run workload with resolved config
-$RUN_HARNESS_SCRIPT -c "$TMP_CONFIG" -o "$OUTPUT_DIR"
+while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
+  if [ $MAX_ATTEMPTS -gt 1 ]; then
+    echo -e "\n🔄 --- Workload Run Attempt $ATTEMPT of $MAX_ATTEMPTS ---"
+  fi
 
-# Cleanup workload config
-rm -f "$TMP_CONFIG"
+  export EXPERIMENT_ID=$(date +%s)
+  RUN_FOLDER="${OUTPUT_DIR}/${EXPERIMENT_ID}"
+  
+  # Resolve environment variables in config file using envsubst
+  TMP_CONFIG=$(mktemp -t workload-config-XXXXXXXX.yaml)
+  echo "   Resolving config placeholders using envsubst..."
+  envsubst < "$CONFIG_FILE" > "$TMP_CONFIG"
+  
+  # Run workload with resolved config
+  echo "   Launching workload harness..."
+  set +e
+  $RUN_HARNESS_SCRIPT -c "$TMP_CONFIG" -o "$OUTPUT_DIR"
+  HARNESS_STATUS=$?
+  set -e
+  
+  # Cleanup workload config
+  rm -f "$TMP_CONFIG"
+  
+  if [ $HARNESS_STATUS -ne 0 ]; then
+    echo "⚠️ Warning: Harness script exited with non-zero code: $HARNESS_STATUS"
+  fi
 
-# Reorganize files: Move them from the nested inference-perf_* folder to the parent folder (EXPERIMENT_ID folder)
-# This keeps the results folder flat (results/<usecase>/<experiment_id>/stage_0_...)
-NESTED_FOLDER=$(find "${OUTPUT_DIR}/${EXPERIMENT_ID}" -mindepth 1 -maxdepth 1 -type d -name "inference-perf_*" | head -n 1)
-if [ -n "$NESTED_FOLDER" ]; then
-  echo "ℹ️ Reorganizing results: Moving files from $NESTED_FOLDER up to parent..."
-  find "$NESTED_FOLDER" -mindepth 1 -maxdepth 1 -exec mv -t "${OUTPUT_DIR}/${EXPERIMENT_ID}/" {} +
-  rmdir "$NESTED_FOLDER"
+  # Reorganize files: Move them from all nested inference-perf_* folders to the parent folder (EXPERIMENT_ID folder)
+  # This keeps the results folder flat (results/<usecase>/<experiment_id>/stage_0_...)
+  # Wait a bit for files to be written and synced in PVC if needed
+  sleep 5
+  find "${RUN_FOLDER}" -mindepth 1 -maxdepth 1 -type d -name "inference-perf_*" | while read -r NESTED_FOLDER; do
+    if [ -n "$NESTED_FOLDER" ]; then
+      echo "ℹ️ Reorganizing results: Moving files from $NESTED_FOLDER up to parent..."
+      find "$NESTED_FOLDER" -mindepth 1 -maxdepth 1 -exec mv -t "${RUN_FOLDER}/" {} +
+      rmdir "$NESTED_FOLDER"
+    fi
+  done
+  
+  # Run validation
+  if [ -n "$PROJECT" ] && [ -d "$RUN_FOLDER" ]; then
+    echo "=================================================================="
+    echo "🔍 RUNNING EXPERIMENT VALIDATION"
+    echo "=================================================================="
+    set +e
+    python3 "$WORKSPACE_ROOT/scripts/metrics/validate_run.py" "$RUN_FOLDER" --project "$PROJECT" --namespace "$NAMESPACE"
+    VALIDATION_STATUS=$?
+    set -e
+    
+    if [ $VALIDATION_STATUS -eq 0 ]; then
+      echo "✅ Run validation passed (HEALTHY)."
+      SUCCESS=true
+      break
+    elif [ $VALIDATION_STATUS -eq 2 ]; then
+      echo "⚠️ Run validation warnings (DEGRADED but stable). Proceeding with this run..."
+      SUCCESS=true
+      break
+    elif [ $VALIDATION_STATUS -eq 1 ]; then
+      echo "❌ Run validation failed (UNSTABLE - preemption detected)."
+      if [ $ATTEMPT -lt $MAX_ATTEMPTS ]; then
+        echo "🔄 Discarding results for run $EXPERIMENT_ID and retrying in 30s..."
+        rm -rf "$RUN_FOLDER"
+        sleep 30
+        ATTEMPT=$((ATTEMPT + 1))
+      else
+        echo "❌ Maximum attempts reached. Saving failed run results for debugging."
+        break
+      fi
+    else
+      echo "⚠️ Warning: Validation script exited with unexpected code: $VALIDATION_STATUS. Proceeding anyway."
+      SUCCESS=true
+      break
+    fi
+  else
+    # If no project (GMP) or folder doesn't exist, skip validation and proceed
+    SUCCESS=true
+    break
+  fi
+done
+
+if [ "$SUCCESS" = "false" ]; then
+  echo "❌ Error: Workload run failed validation after $MAX_ATTEMPTS attempts."
+  exit 3
 fi
-
-RUN_FOLDER="${OUTPUT_DIR}/${EXPERIMENT_ID}"
 
 # 4. Automatically Extract Metrics into CSVs
 echo "=================================================================="

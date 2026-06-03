@@ -179,7 +179,7 @@ def main():
     parser.add_argument(
         "--metric",
         default="epp_kv",
-        choices=["epp_kv", "epp_queue", "vllm_kv", "vllm_queue"],
+        choices=["epp_kv", "epp_queue", "vllm_kv", "vllm_queue", "active_replicas"],
         help="Preset metric to plot (default: epp_kv)"
     )
     parser.add_argument(
@@ -262,6 +262,10 @@ def main():
             query = f"sum(vllm:num_requests_waiting{{namespace=\"{args.namespace}\"}})"
             metric_name = "vLLM Total Waiting Requests"
             y_label = y_label or "Waiting Requests"
+        elif args.metric == "active_replicas":
+            query = f"count(vllm:kv_cache_usage_perc{{namespace=\"{args.namespace}\"}})"
+            metric_name = "Active Backend Replicas"
+            y_label = y_label or "Active Replicas"
 
     print(f"Querying GMP with: {query}")
     values = gmp_query_range(args.project, query, start_time, end_time, step="15s")

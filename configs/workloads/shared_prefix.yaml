@@ -1,8 +1,8 @@
 endpoint:
   stack_name: &stack_name inf-scheduling-Qwen3-32B  # user defined name for the stack (results prefix)
   model: &model Qwen/Qwen3-32B        # Exact HuggingFace model name. Must match stack deployed.
-  namespace: &namespace sample-ns  # Namespace where stack is deployed
-  base_url: &url http://34.118.234.6  # Base URL of inference endpoint
+  namespace: &namespace ${NAMESPACE}  # Namespace where stack is deployed
+  base_url: &url http://${IP}  # Base URL of inference endpoint
   hf_token_secret: llm-d-hf-token     # The name of secret that contains the HF token of the stack
 
 control:
@@ -13,12 +13,12 @@ control:
 
 harness:
   name: &harness_name inference-perf
-  results_pvc:    # PVC where benchmark results are stored
+  results_pvc: ${BENCHMARK_PVC}   # PVC where benchmark results are stored
   namespace: *namespace           # Namespace where harness is deployed. Typically with stack.
   parallelism: 1                  # Number of parallel workload launcher pods to create.
   wait_timeout: 6000              # Time (in seconds) to wait for workload launcher pod to complete before terminating.
                                   # Set to 0 to disable timeout.
-  image: ghcr.io/llm-d/llm-d-benchmark:v0.5.2
+  image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/inference-perf:dev
   # dataset_url: &dataset_url none
 
 env:
@@ -35,31 +35,20 @@ workload:                         # yaml configuration for harness workload(s)
       stages:
         # Warmup — seat residents (~1×S)
         - rate: 15
-          duration: 50            # 15*50  = 750
+          duration: 30
 
-        # Main ladder
+        - rate: 5
+          duration: 10
         - rate: 10
           duration: 30
         - rate: 15
           duration: 30
-        # - rate: 20
-        #   duration: 30
-        # - rate: 25
-        #   duration: 30
-        # - rate: 30
-        #   duration: 30
-        # - rate: 35
-        #   duration: 30
-        # - rate: 40
-        #   duration: 30
-        # - rate: 45
-        #   duration: 30
-        # - rate: 50
-        #   duration: 30
-        # - rate: 55
-        #   duration: 30
-        # - rate: 60
-        #   duration: 30
+        - rate: 20
+          duration: 30
+        - rate: 25
+          duration: 30
+        - rate: 30
+          duration: 30
     api:
       type: completion
       streaming: true
@@ -86,6 +75,7 @@ workload:                         # yaml configuration for harness workload(s)
         summary: true
         per_stage: true
         per_request: true
+        metrics_only: true
     storage:
       google_cloud_storage:
         bucket_name: azaminference
