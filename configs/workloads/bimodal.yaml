@@ -28,32 +28,19 @@ workload:                         # yaml configuration for harness workload(s)
       type: poisson
       interval: 30
       stages:
-        # Warmup — seat residents (~1×S)
-        - rate: 100
-          duration: 50
+        # Warmup
+        - rate: 10
+          duration: 30
 
-        # Main ladder
-        - rate: 180
+        - rate: 10
           duration: 30
-        - rate: 190
+        - rate: 20
           duration: 30
-        - rate: 200
+        - rate: 30
           duration: 30
-        - rate: 210
+        - rate: 40
           duration: 30
-        - rate: 220
-          duration: 30
-        - rate: 230
-          duration: 30
-        - rate: 240
-          duration: 30
-        - rate: 250
-          duration: 30
-        - rate: 260
-          duration: 30
-        - rate: 270
-          duration: 30
-        - rate: 280
+        - rate: 50
           duration: 30
     api:
       type: completion
@@ -97,6 +84,3 @@ workload:                         # yaml configuration for harness workload(s)
     storage:
       local_storage:
         path: /requests/inference-perf_${EXPERIMENT_ID}_bimodal_workload
-      google_cloud_storage:
-        bucket_name: azaminference
-        path: workload-catalog-runs

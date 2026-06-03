@@ -8,7 +8,7 @@ inferenceExtension:
   replicas: 1
   flags:
     v: 4
-    refresh-metrics-interval: 100ms
+    refresh-metrics-interval: 50ms
   monitoring:
     prometheus:
       auth:

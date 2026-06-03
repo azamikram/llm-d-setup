@@ -229,7 +229,6 @@ EOF
     exit 1
   fi
   announce "ℹ️ Harness pod ${pod_name} started"
-  ${control_kubectl} describe pod ${pod_name} -n ${harness_namespace}
 }
 
 set -euo pipefail

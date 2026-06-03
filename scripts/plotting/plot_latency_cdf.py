@@ -258,16 +258,26 @@ def main():
     # 2. Establish Monotonic Start & Warmup Cutoffs
     starts_a = [r["start_time"] for r in requests_a if r.get("start_time") is not None]
     first_start_a = min(starts_a) if starts_a else 0.0
-    stage_0_dur_a = get_stage_0_duration(dir_a)
-    warmup_cutoff_a = first_start_a + stage_0_dur_a
+    stage_1_path_a = os.path.join(dir_a, "stage_1_lifecycle_metrics.json")
+    if not os.path.exists(stage_1_path_a):
+        print(f"ℹ️ Only Stage 0 detected for Run A. Disabling warmup exclusion.")
+        warmup_cutoff_a = 0.0
+    else:
+        stage_0_dur_a = get_stage_0_duration(dir_a)
+        warmup_cutoff_a = first_start_a + stage_0_dur_a
     
     first_start_b = 0.0
     warmup_cutoff_b = 0.0
     if is_dual:
         starts_b = [r["start_time"] for r in requests_b if r.get("start_time") is not None]
         first_start_b = min(starts_b) if starts_b else 0.0
-        stage_0_dur_b = get_stage_0_duration(dir_b)
-        warmup_cutoff_b = first_start_b + stage_0_dur_b
+        stage_1_path_b = os.path.join(dir_b, "stage_1_lifecycle_metrics.json")
+        if not os.path.exists(stage_1_path_b):
+            print(f"ℹ️ Only Stage 0 detected for Run B. Disabling warmup exclusion.")
+            warmup_cutoff_b = 0.0
+        else:
+            stage_0_dur_b = get_stage_0_duration(dir_b)
+            warmup_cutoff_b = first_start_b + stage_0_dur_b
         
     # Determine base names for split size folders
     base_dir = os.path.dirname(output_png)

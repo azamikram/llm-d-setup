@@ -121,7 +121,7 @@ def main():
     timestamp = int(time.time())
     sweep_output_dir = args.output_dir
     if not sweep_output_dir:
-        sweep_output_dir = os.path.join(setup_dir, "results", "sweeps", f"metric_refresh_{timestamp}")
+        sweep_output_dir = os.path.join(setup_dir, "results", args.namespace, "sweeps", f"metric_refresh_{timestamp}")
         
     print("==================================================================")
     print("🚀 LLM-D EXPERIMENT INTERVAL SWEEPER")
@@ -146,8 +146,11 @@ def main():
     workload_abs = os.path.abspath(os.path.join(setup_dir, args.workload_config))
     
     for interval in intervals:
-        usecase_name = f"metric_refresh_tmp_{interval}"
+        usecase_name = f"metric_refresh_{args.namespace}_{interval}"
         temp_epp_filename = os.path.join(setup_dir, "configs", "epp", f"values-{usecase_name}.yaml")
+        experiment_id = f"sweep_{interval}_{timestamp}"
+        run_env = os.environ.copy()
+        run_env["EXPERIMENT_ID"] = experiment_id
         
         print(f"\n⚙️ Preparing configuration for interval {interval}ms...")
         if not args.dry_run:
@@ -167,27 +170,27 @@ def main():
             cmd += ["-p", args.project]
             
         if args.dry_run:
-            print(f"   [DRY-RUN] Would execute: {' '.join(cmd)}")
+            print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd)}")
         else:
             try:
-                subprocess.run(cmd, cwd=setup_dir, check=True)
+                subprocess.run(cmd, cwd=setup_dir, check=True, env=run_env)
             except subprocess.CalledProcessError as e:
                 print(f"❌ Error: Experiment for interval {interval}ms failed: {e}", file=sys.stderr)
                 if os.path.exists(temp_epp_filename):
                     os.remove(temp_epp_filename)
                 sys.exit(1)
                 
-            usecase_results_root = os.path.join(setup_dir, "results", usecase_name)
-            latest_run = get_latest_run_dir(usecase_results_root)
-            if not latest_run:
-                print(f"❌ Error: Could not find latest run folder in: {usecase_results_root}", file=sys.stderr)
+            usecase_results_root = os.path.join(setup_dir, "results", args.namespace, usecase_name)
+            run_dir = os.path.join(usecase_results_root, experiment_id)
+            if not os.path.exists(run_dir):
+                print(f"❌ Error: Could not find run folder: {run_dir}", file=sys.stderr)
                 if os.path.exists(temp_epp_filename):
                     os.remove(temp_epp_filename)
                 sys.exit(1)
                 
             interval_target_dir = os.path.join(sweep_output_dir, f"interval_{interval}")
-            print(f"   Moving results from {latest_run} to {interval_target_dir}...")
-            shutil.move(latest_run, interval_target_dir)
+            print(f"   Moving results from {run_dir} to {interval_target_dir}...")
+            shutil.move(run_dir, interval_target_dir)
             
             results_dirs[interval] = interval_target_dir
             

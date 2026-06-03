@@ -26,28 +26,13 @@ env:
     value: "4"
 
 workload:                         # yaml configuration for harness workload(s)
-
-  # Workload A: High System Prompt to User Prompt ratio, No System Cache Pressure",
   Shared_prefix:
     load:
       type: poisson
       interval: 30.0
       stages:
-        # Warmup — seat residents (~1×S)
-        - rate: 15
-          duration: 30
-
+        # Warmup
         - rate: 5
-          duration: 10
-        - rate: 10
-          duration: 30
-        - rate: 15
-          duration: 30
-        - rate: 20
-          duration: 30
-        - rate: 25
-          duration: 30
-        - rate: 30
           duration: 30
     api:
       type: completion
@@ -77,6 +62,5 @@ workload:                         # yaml configuration for harness workload(s)
         per_request: true
         metrics_only: true
     storage:
-      google_cloud_storage:
-        bucket_name: azaminference
-        path: workload-catalog-runsp
+      local_storage:
+        path: /requests/inference-perf_${EXPERIMENT_ID}_Shared_prefix

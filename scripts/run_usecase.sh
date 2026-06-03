@@ -104,9 +104,9 @@ if [ -n "$PROJECT" ]; then
 fi
 echo "=================================================================="
 
-# 1. Upgrade EPP Helm Chart
-echo "[1/4] Upgrading EPP Standalone Helm release..."
-helm upgrade ${RELEASE_NAME} \
+# 1. Upgrade/Install EPP Helm Chart
+echo "[1/4] Upgrading/Installing EPP Standalone Helm release..."
+helm upgrade --install ${RELEASE_NAME} \
     oci://registry.k8s.io/gateway-api-inference-extension/charts/standalone \
     -f "$VALUES_FILE" \
     -n ${NAMESPACE} \
@@ -149,7 +149,7 @@ else
 fi
 
 # 3. Run Workload
-OUTPUT_DIR="$RESULTS_ROOT_DIR/$USECASE"
+OUTPUT_DIR="$WORKSPACE_ROOT/results/$NAMESPACE/$USECASE"
 echo "[3/4] Running workload and saving to: $OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"
 
@@ -167,7 +167,7 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
     echo -e "\n🔄 --- Workload Run Attempt $ATTEMPT of $MAX_ATTEMPTS ---"
   fi
 
-  export EXPERIMENT_ID=$(date +%s)
+  export EXPERIMENT_ID="${EXPERIMENT_ID:-$(date +%s)}"
   RUN_FOLDER="${OUTPUT_DIR}/${EXPERIMENT_ID}"
   
   # Resolve environment variables in config file using envsubst
@@ -186,7 +186,8 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
   rm -f "$TMP_CONFIG"
   
   if [ $HARNESS_STATUS -ne 0 ]; then
-    echo "⚠️ Warning: Harness script exited with non-zero code: $HARNESS_STATUS"
+    echo "❌ Error: Harness script failed with exit code: $HARNESS_STATUS"
+    exit $HARNESS_STATUS
   fi
 
   # Reorganize files: Move them from all nested inference-perf_* folders to the parent folder (EXPERIMENT_ID folder)

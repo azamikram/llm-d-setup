@@ -139,6 +139,11 @@ def main():
         print("   *** DRY RUN MODE ***")
     print("==================================================================")
 
+    # Generate unique experiment ID for this run to avoid conflicts
+    experiment_id = str(int(time.time()))
+    run_env = os.environ.copy()
+    run_env["EXPERIMENT_ID"] = experiment_id
+
     # 1. Run Experiment A
     print(f"\n▶️ Running Usecase A ({args.usecase_a})...")
     cmd_a = [
@@ -153,10 +158,10 @@ def main():
         cmd_a += ["-p", args.project]
 
     if args.dry_run:
-        print(f"   [DRY-RUN] Would execute: {' '.join(cmd_a)}")
+        print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd_a)}")
     else:
         try:
-            subprocess.run(cmd_a, cwd=setup_dir, check=True)
+            subprocess.run(cmd_a, cwd=setup_dir, check=True, env=run_env)
         except subprocess.CalledProcessError as e:
             print(f"❌ Error: Experiment A ({args.usecase_a}) failed: {e}", file=sys.stderr)
             sys.exit(1)
@@ -179,10 +184,10 @@ def main():
         cmd_b += ["-p", args.project]
 
     if args.dry_run:
-        print(f"   [DRY-RUN] Would execute: {' '.join(cmd_b)}")
+        print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd_b)}")
     else:
         try:
-            subprocess.run(cmd_b, cwd=setup_dir, check=True)
+            subprocess.run(cmd_b, cwd=setup_dir, check=True, env=run_env)
         except subprocess.CalledProcessError as e:
             print(f"❌ Error: Experiment B ({args.usecase_b}) failed: {e}", file=sys.stderr)
             sys.exit(1)
@@ -192,19 +197,15 @@ def main():
         print("\n📊 [DRY-RUN] Would find latest run directories and execute comparison pipeline.")
         return
 
-    results_dir = os.path.join(setup_dir, "results")
-    dir_a = os.path.join(results_dir, args.usecase_a)
-    dir_b = os.path.join(results_dir, args.usecase_b)
-
-    path_a = get_latest_run_dir(dir_a)
-    path_b = get_latest_run_dir(dir_b)
+    path_a = os.path.join(setup_dir, "results", args.namespace, args.usecase_a, experiment_id)
+    path_b = os.path.join(setup_dir, "results", args.namespace, args.usecase_b, experiment_id)
 
     if not path_a or not os.path.exists(path_a):
-        print(f"❌ Error: Could not find the latest run directory inside: {dir_a}", file=sys.stderr)
-        sys.exit(1)
+         print(f"❌ Error: Could not find the run directory: {path_a}", file=sys.stderr)
+         sys.exit(1)
     if not path_b or not os.path.exists(path_b):
-        print(f"❌ Error: Could not find the latest run directory inside: {dir_b}", file=sys.stderr)
-        sys.exit(1)
+         print(f"❌ Error: Could not find the run directory: {path_b}", file=sys.stderr)
+         sys.exit(1)
 
     # Generate Time Series Plots for both usecases if GCP project is supplied for Prometheus
     if args.project:
@@ -236,7 +237,7 @@ def main():
     ts_a = extract_timestamp(path_a)
     ts_b = extract_timestamp(path_b)
     comparison_name = f"{label_a}_{ts_a}_vs_{label_b}_{ts_b}"
-    comp_root = os.path.join(results_dir, "comparisons", comparison_name)
+    comp_root = os.path.join(setup_dir, "results", args.namespace, "comparisons", comparison_name)
     
     print("\n📊 Running comparison pipeline...")
     compare_cmd = [

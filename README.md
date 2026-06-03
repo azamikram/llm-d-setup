@@ -56,6 +56,7 @@ llm-d-setup/
 Follow these steps to deploy the model servers and EPP scheduler into your GKE cluster from scratch.
 
 ### Step 1: Configure Project Defaults
+
 Edit `configs/project.env` to match your GCP and GKE settings:
 ```env
 PROJECT=your-gcp-project-id
@@ -63,7 +64,25 @@ NAMESPACE=sample-ns
 RELEASE_NAME=custom
 GAIE_VERSION=v1.5.0
 ```
-This file sets the default namespace and Helm variables for all setup commands and automation scripts.
+This file sets the default namespace and Helm variables for all setup commands and automation scripts. Also create the required namespace:
+
+```bash
+kubectl create namespace sample-ns
+```
+
+### Step 1.5: Setup Hugging Face Token Secret
+The benchmark harness pod requires a Hugging Face API token to download tokenizers (especially for gated models). You must create a Kubernetes secret named `llm-d-hf-token` containing your token in the target namespace:
+
+```bash
+# Set your HF token
+export HF_TOKEN="your_hugging_face_token_here"
+
+# Create the secret in your namespace
+kubectl create secret generic llm-d-hf-token \
+    --from-literal=HF_TOKEN="${HF_TOKEN}" \
+    -n sample-ns
+```
+
 
 ### Step 2: Deploy Model Servers
 Deploy the vLLM model servers (configured for Qwen3-32B on Nvidia H100 GPUs) using the provided manifest:
