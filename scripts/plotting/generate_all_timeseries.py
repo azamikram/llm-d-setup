@@ -30,13 +30,17 @@ def main():
         print(f"Error: Directory '{results_dir}' does not exist.", file=sys.stderr)
         sys.exit(1)
         
-    timeseries_dir = os.path.join(results_dir, "timeseries")
-    os.makedirs(timeseries_dir, exist_ok=True)
-    print(f"📂 Output directory for plots: {timeseries_dir}")
+    overall_dir = os.path.join(results_dir, "timeseries", "overall")
+    per_pod_dir = os.path.join(results_dir, "timeseries", "per_pod")
     
-    # Define the metrics to plot
-    # Each entry: (name/preset, is_preset, query, y_label, filename)
-    metrics_to_plot = [
+    os.makedirs(overall_dir, exist_ok=True)
+    os.makedirs(per_pod_dir, exist_ok=True)
+    
+    print(f"📂 Output directory for overall plots: {overall_dir}")
+    print(f"📂 Output directory for per-pod plots: {per_pod_dir}")
+    
+    # Define overall metrics (name/preset, is_preset, query, y_label, filename)
+    overall_metrics = [
         # EPP Presets
         ("epp_kv", True, None, "KV Cache Mean (%)", "epp_pool_kv_cache_utilization.png"),
         ("epp_queue", True, None, "Average Queue Size", "epp_pool_average_queue_size.png"),
@@ -63,12 +67,25 @@ def main():
          "Tokens/sec", "vllm_output_token_rate.png")
     ]
     
+    # Define per-pod metrics (preset, y_label, filename)
+    per_pod_metrics = [
+        ("vllm_pod_waiting", "Waiting Requests", "vllm_pod_waiting.png"),
+        ("vllm_pod_running", "Running Requests", "vllm_pod_running.png"),
+        ("vllm_pod_kv", "KV Cache Usage (%)", "vllm_pod_kv_cache_usage.png"),
+        ("vllm_pod_cpu", "CPU Usage (mcores)", "vllm_pod_cpu_usage.png"),
+        ("epp_pod_queue", "Queue Size", "epp_pod_queue_size.png")
+    ]
+    
     script_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "plot_metric_timeseries.py")
     
     success_count = 0
-    for name, is_preset, query, y_label, filename in metrics_to_plot:
-        output_path = os.path.join(timeseries_dir, filename)
-        print(f"\n📈 Generating plot for: {name} -> {filename}")
+    total_plots = len(overall_metrics) + len(per_pod_metrics)
+    
+    # 1. Plot Overall Metrics
+    print("\n--- Generating Overall Timeseries Plots ---")
+    for name, is_preset, query, y_label, filename in overall_metrics:
+        output_path = os.path.join(overall_dir, filename)
+        print(f"📈 Plotting: {name} -> {output_path}")
         
         cmd = [
             "python3", script_path,
@@ -86,16 +103,40 @@ def main():
         if y_label:
             cmd += ["--y-label", y_label]
             
-        # Run the plotting script
         try:
             subprocess.run(cmd, check=True)
             success_count += 1
         except subprocess.CalledProcessError as e:
-            print(f"❌ Error: Failed to generate plot for {name}: {e}", file=sys.stderr)
+            print(f"❌ Failed to generate overall plot for {name}: {e}", file=sys.stderr)
+            
+    # 2. Plot Per-Pod Metrics
+    print("\n--- Generating Per-Pod Timeseries Plots ---")
+    for name, y_label, filename in per_pod_metrics:
+        output_path = os.path.join(per_pod_dir, filename)
+        print(f"📈 Plotting: {name} -> {output_path}")
+        
+        cmd = [
+            "python3", script_path,
+            results_dir,
+            "--project", args.project,
+            "--namespace", args.namespace,
+            "--output", output_path,
+            "--metric", name
+        ]
+        
+        if y_label:
+            cmd += ["--y-label", y_label]
+            
+        try:
+            subprocess.run(cmd, check=True)
+            success_count += 1
+        except subprocess.CalledProcessError as e:
+            print(f"❌ Failed to generate per-pod plot for {name}: {e}", file=sys.stderr)
             
     print(f"\n==================================================================")
-    print(f"✅ Batch plotting complete! Generated {success_count}/{len(metrics_to_plot)} plots.")
-    print(f"   Saved in: {timeseries_dir}")
+    print(f"✅ Batch plotting complete! Generated {success_count}/{total_plots} plots.")
+    print(f"   Overall plots in: {overall_dir}")
+    print(f"   Per-pod plots in: {per_pod_dir}")
     print(f"==================================================================")
 
 if __name__ == "__main__":

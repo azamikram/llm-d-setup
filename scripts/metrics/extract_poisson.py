@@ -237,6 +237,7 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             "E2E p99 (s)": req_lat.get("p99", 0.0),
             "Input t/s": throughput.get("input_tokens_per_sec", 0.0),
             "Output t/s": throughput.get("output_tokens_per_sec", 0.0),
+            "Total t/s": throughput.get("total_tokens_per_sec", throughput.get("input_tokens_per_sec", 0.0) + throughput.get("output_tokens_per_sec", 0.0)),
             "Prompt Len p50": prompt_len.get("median", 0.0),
             "Prompt Len p90": prompt_len.get("p90", 0.0),
             "Output Len p50": output_len.get("median", 0.0),
@@ -376,67 +377,73 @@ def plot_metrics(stages, output_dir, has_gmp):
     stages_ladder = [s for s in stages if s["Stage"] > 0]
     x = [s["Target QPS"] for s in stages_ladder]
     
-    fig, axes = plt.subplots(2, 2, figsize=(14, 10))
-    ax = axes.flatten()
+    # Figure 1: Throughput vs QPS (1x3 subplots)
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    fig.suptitle("Throughput vs Target QPS", fontsize=16)
     
-    # Plot 1: Client E2E Latency & TTFT
-    ax[0].plot(x, [s["E2E p50 (s)"] for s in stages_ladder], "o-", label="E2E p50 (s)")
-    ax[0].plot(x, [s["E2E p90 (s)"] for s in stages_ladder], "x-", label="E2E p90 (s)")
-    ax[0].plot(x, [s["TTFT p50 (s)"] for s in stages_ladder], "s--", label="TTFT p50 (s)")
-    ax[0].plot(x, [s["TTFT p90 (s)"] for s in stages_ladder], "+--", label="TTFT p90 (s)")
-    ax[0].set_title("Client Latency vs Target QPS")
-    ax[0].set_xlabel("Target QPS")
-    ax[0].set_ylabel("Latency (seconds)")
-    ax[0].grid(True, alpha=0.3)
-    ax[0].legend()
+    # Subplot 1: Input Token Rate
+    axes[0].plot(x, [s["Input t/s"] for s in stages_ladder], "o-", color="blue")
+    axes[0].set_title("Input Token Rate")
+    axes[0].set_xlabel("Target QPS")
+    axes[0].set_ylabel("Tokens per Second")
+    axes[0].grid(True, alpha=0.3)
     
-    # Plot 2: Client TPOT
-    ax[1].plot(x, [s["TPOT p50 (ms)"] for s in stages_ladder], "o-", color="green", label="TPOT p50 (ms)")
-    ax[1].plot(x, [s["TPOT p90 (ms)"] for s in stages_ladder], "x-", color="red", label="TPOT p90 (ms)")
-    ax[1].set_title("Client Time-Per-Output-Token (TPOT)")
-    ax[1].set_xlabel("Target QPS")
-    ax[1].set_ylabel("TPOT (milliseconds)")
-    ax[1].grid(True, alpha=0.3)
-    ax[1].legend()
+    # Subplot 2: Output Token Rate
+    axes[1].plot(x, [s["Output t/s"] for s in stages_ladder], "x-", color="green")
+    axes[1].set_title("Output Token Rate")
+    axes[1].set_xlabel("Target QPS")
+    axes[1].set_ylabel("Tokens per Second")
+    axes[1].grid(True, alpha=0.3)
     
-    # Plot 3: If GMP active: KV Cache & Prefix hits. Otherwise: Output/Input Throughput
-    if has_gmp:
-        ax[2].plot(x, [s["KV Cache Mean (%)"] for s in stages_ladder], "o-", color="blue", label="KV Cache Mean (%)")
-        ax[2].plot(x, [s["KV Cache Peak (%)"] for s in stages_ladder], "x--", color="cyan", label="KV Cache Peak (%)")
-        ax[2].plot(x, [s["Prefix Hit Rate (%)"] for s in stages_ladder], "s-.", color="magenta", label="Prefix Hit Rate (%)")
-        ax[2].set_title("KV Cache & Prefix hits vs Target QPS")
-        ax[2].set_xlabel("Target QPS")
-        ax[2].set_ylabel("Percentage (%)")
-        ax[2].grid(True, alpha=0.3)
-        ax[2].legend()
-    else:
-        ax[2].plot(x, [s["Output t/s"] for s in stages_ladder], "o-", color="blue", label="Output Tokens/s")
-        ax[2].plot(x, [s["Input t/s"] for s in stages_ladder], "x--", color="purple", label="Input Tokens/s")
-        ax[2].set_title("Token Throughput vs Target QPS")
-        ax[2].set_xlabel("Target QPS")
-        ax[2].set_ylabel("Tokens per Second")
-        ax[2].grid(True, alpha=0.3)
-        ax[2].legend()
-    
-    # Plot 4: QPS & Success Rate
-    ax3_twin = ax[3].twinx()
-    line1 = ax[3].plot(x, [s["Achieved QPS"] for s in stages_ladder], "o-", color="darkorange", label="Achieved QPS")
-    line2 = ax3_twin.plot(x, [s["Success Rate (%)"] for s in stages_ladder], "s--", color="crimson", label="Success Rate (%)")
-    ax[3].set_title("System Load & Success Rate")
-    ax[3].set_xlabel("Target QPS")
-    ax[3].set_ylabel("Achieved QPS")
-    ax3_twin.set_ylabel("Success Rate (%)")
-    ax[3].grid(True, alpha=0.3)
-    
-    # Combine legends
-    lns = line1 + line2
-    labs = [l.get_label() for l in lns]
-    ax[3].legend(lns, labs, loc=0)
+    # Subplot 3: Total Token Rate
+    axes[2].plot(x, [s["Total t/s"] for s in stages_ladder], "s-", color="red")
+    axes[2].set_title("Total Token Rate")
+    axes[2].set_xlabel("Target QPS")
+    axes[2].set_ylabel("Tokens per Second")
+    axes[2].grid(True, alpha=0.3)
     
     plt.tight_layout()
-    plot_path = os.path.join(output_dir, "poisson_ladder_metrics.png")
-    plt.savefig(plot_path, dpi=150, bbox_inches="tight")
-    print(f"Saved comparative plot to: {plot_path}")
+    throughput_plot_path = os.path.join(output_dir, "throughput_vs_qps.png")
+    plt.savefig(throughput_plot_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved throughput plot to: {throughput_plot_path}")
+
+    # Figure 2: Latency vs QPS (1x3 subplots)
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    fig.suptitle("Latency vs Target QPS", fontsize=16)
+    
+    # Subplot 1: TTFT
+    axes[0].plot(x, [s["TTFT p50 (s)"] for s in stages_ladder], "o-", label="p50")
+    axes[0].plot(x, [s["TTFT p90 (s)"] for s in stages_ladder], "x--", label="p90")
+    axes[0].set_title("Time to First Token (TTFT)")
+    axes[0].set_xlabel("Target QPS")
+    axes[0].set_ylabel("Latency (seconds)")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+    
+    # Subplot 2: TPOT (in ms)
+    axes[1].plot(x, [s["TPOT p50 (ms)"] for s in stages_ladder], "o-", color="green", label="p50")
+    axes[1].plot(x, [s["TPOT p90 (ms)"] for s in stages_ladder], "x--", color="red", label="p90")
+    axes[1].set_title("Time per Output Token (TPOT)")
+    axes[1].set_xlabel("Target QPS")
+    axes[1].set_ylabel("Latency (ms)")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+    
+    # Subplot 3: E2E
+    axes[2].plot(x, [s["E2E p50 (s)"] for s in stages_ladder], "o-", color="blue", label="p50")
+    axes[2].plot(x, [s["E2E p90 (s)"] for s in stages_ladder], "x--", color="purple", label="p90")
+    axes[2].set_title("End-to-End Latency (E2E)")
+    axes[2].set_xlabel("Target QPS")
+    axes[2].set_ylabel("Latency (seconds)")
+    axes[2].grid(True, alpha=0.3)
+    axes[2].legend()
+    
+    plt.tight_layout()
+    latency_plot_path = os.path.join(output_dir, "latency_vs_qps.png")
+    plt.savefig(latency_plot_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved latency plot to: {latency_plot_path}")
 
 def main():
     parser = argparse.ArgumentParser(

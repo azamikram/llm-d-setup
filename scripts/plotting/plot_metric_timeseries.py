@@ -15,6 +15,7 @@ try:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import matplotlib.transforms as mtransforms
     HAS_MATPLOTLIB = True
 except ImportError:
     HAS_MATPLOTLIB = False
@@ -64,7 +65,7 @@ def gmp_query_range(project, query, start, end, step="15s"):
         if not result:
             return None
             
-        return result[0].get("values", [])
+        return result
     except Exception as e:
         print(f"Warning: GMP query_range failed for metric: {query}. Error: {e}", file=sys.stderr)
         return None
@@ -116,20 +117,90 @@ def parse_log_for_timings(results_dir):
                 
     return stage_timings
 
-def plot_timeseries(values, stage_timings, output_path, metric_name, y_label):
-    if not values:
-        print("No values to plot.")
+def get_pod_mapping(project, namespace, start_time, end_time, results_dir):
+    mapping_path = os.path.join(results_dir, "pod_mapping.json")
+    if os.path.exists(mapping_path):
+        try:
+            with open(mapping_path, 'r') as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Warning: Failed to load pod mapping: {e}", file=sys.stderr)
+            
+    print("Generating consistent pod mapping...")
+    # Query a metric that is guaranteed to exist for all vLLM pods
+    query = f"vllm:num_requests_running{{namespace=\"{namespace}\"}}"
+    series_list = gmp_query_range(project, query, start_time, end_time, step="1m")
+    
+    pods = set()
+    if series_list:
+        for series in series_list:
+            pod = series.get("metric", {}).get("pod")
+            if pod:
+                pods.add(pod)
+                
+    sorted_pods = sorted(list(pods))
+    mapping = {}
+    for i, pod in enumerate(sorted_pods):
+        mapping[pod] = f"pod{i+1}"
+        
+    try:
+        # Ensure directory exists (might not if we run this standalone before creating folders, but results_dir should exist)
+        os.makedirs(results_dir, exist_ok=True)
+        with open(mapping_path, 'w') as f:
+            json.dump(mapping, f, indent=2)
+        print(f"Saved pod mapping to: {mapping_path}")
+    except Exception as e:
+        print(f"Warning: Failed to save pod mapping: {e}", file=sys.stderr)
+        
+    return mapping
+
+def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping=None):
+    if not series_list:
+        print("No data to plot.")
         return
         
-    start_time = float(values[0][0])
-    times = [(float(v[0]) - start_time) / 60.0 for v in values] # in minutes
-    y_vals = [float(v[1]) for v in values]
-    
     plt.figure(figsize=(12, 6))
-    plt.plot(times, y_vals, label=metric_name, color='blue', linewidth=2)
+    ax = plt.gca()
+    # Blended transform: X is data coordinates, Y is axes coordinates (0 to 1)
+    trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
     
-    max_y = max(y_vals) if y_vals and max(y_vals) > 0 else 1.0
+    # Use start time of first series as reference
+    if not series_list[0].get("values"):
+        print("No values in first series.")
+        return
+    start_time = float(series_list[0]["values"][0][0])
     
+    max_val = 0.0
+    last_time = 0.0
+    
+    for series in series_list:
+        metric_meta = series.get("metric", {})
+        pod = metric_meta.get("pod")
+        
+        # Use consistent pod mapping if available
+        if pod and pod_mapping and pod in pod_mapping:
+            label = pod_mapping[pod]
+        else:
+            label = metric_meta.get("pod", metric_meta.get("instance", metric_name))
+            if "llmdbench-" in label:
+                label = label.replace("llmdbench-", "")
+            
+        values = series.get("values", [])
+        if not values:
+            continue
+        times = [(float(v[0]) - start_time) / 60.0 for v in values] # in minutes
+        y_vals = [float(v[1]) for v in values]
+        
+        plt.plot(times, y_vals, label=label, linewidth=2)
+        if y_vals:
+            max_val = max(max_val, max(y_vals))
+        if times:
+            last_time = max(last_time, times[-1])
+            
+    # Set Y-axis to start at 0 for non-negative metrics
+    if max_val >= 0:
+        plt.ylim(bottom=0)
+        
     # Draw stage boundaries
     if stage_timings:
         stages = sorted(stage_timings.keys())
@@ -137,24 +208,24 @@ def plot_timeseries(values, stage_timings, output_path, metric_name, y_label):
             st = stage_timings[stage]
             if "start" in st:
                 t_start = (st["start"] - start_time) / 60.0
-                # Only draw if it's within our plot range
-                if 0 <= t_start <= times[-1]:
+                if 0 <= t_start <= last_time:
                     plt.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
-                    plt.text(t_start + 0.05, max_y * 0.95, f"S{stage}", rotation=90, 
+                    # Place text at y=0.95 (near top of axes box) regardless of Y-data scale
+                    plt.text(t_start + 0.05, 0.95, f"S{stage}", transform=trans, rotation=90, 
                              verticalalignment='top', fontsize=8, color='gray')
             if "end" in st:
                 t_end = (st["end"] - start_time) / 60.0
-                if 0 <= t_end <= times[-1]:
+                if 0 <= t_end <= last_time:
                     plt.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
                     
     plt.xlabel("Time (minutes since run start)")
     plt.ylabel(y_label)
     plt.title(f"{metric_name} Over Time")
     plt.grid(True, which="both", ls="-", alpha=0.2)
-    plt.legend()
+    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
     
     plt.tight_layout()
-    plt.savefig(output_path, dpi=150)
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close()
     print(f"Saved timeseries plot to: {output_path}")
 
@@ -179,7 +250,10 @@ def main():
     parser.add_argument(
         "--metric",
         default="epp_kv",
-        choices=["epp_kv", "epp_queue", "vllm_kv", "vllm_queue", "active_replicas"],
+        choices=[
+            "epp_kv", "epp_queue", "vllm_kv", "vllm_queue", "active_replicas", 
+            "vllm_pod_waiting", "vllm_pod_running", "vllm_pod_kv", "vllm_pod_cpu", "epp_pod_queue"
+        ],
         help="Preset metric to plot (default: epp_kv)"
     )
     parser.add_argument(
@@ -217,7 +291,6 @@ def main():
         last_stage = stages[-1]
         
         start_time = stage_timings[first_stage].get("start")
-        # Use end of last stage, or fallback to start + 1 hour if not completed
         end_time = stage_timings[last_stage].get("end")
         if not end_time:
             end_time = stage_timings[last_stage].get("start") + 1800 # +30 mins fallback
@@ -235,6 +308,9 @@ def main():
             start_time = int(os.path.getmtime(results_dir)) - 3600
             end_time = start_time + 3600
             print(f"Using fallback run window based on folder mtime: {datetime.datetime.fromtimestamp(start_time)} to {datetime.datetime.fromtimestamp(end_time)}")
+
+    # Get consistent pod mapping
+    pod_mapping = get_pod_mapping(args.project, args.namespace, start_time, end_time, results_dir)
 
     # Define query based on preset or custom
     query = ""
@@ -266,20 +342,40 @@ def main():
             query = f"count(vllm:kv_cache_usage_perc{{namespace=\"{args.namespace}\"}})"
             metric_name = "Active Backend Replicas"
             y_label = y_label or "Active Replicas"
+        elif args.metric == "vllm_pod_waiting":
+            query = f"vllm:num_requests_waiting{{namespace=\"{args.namespace}\"}}"
+            metric_name = "vLLM Pod Waiting Requests"
+            y_label = y_label or "Waiting Requests"
+        elif args.metric == "vllm_pod_running":
+            query = f"vllm:num_requests_running{{namespace=\"{args.namespace}\"}}"
+            metric_name = "vLLM Pod Running Requests"
+            y_label = y_label or "Running Requests"
+        elif args.metric == "vllm_pod_kv":
+            query = f"vllm:kv_cache_usage_perc{{namespace=\"{args.namespace}\"}} * 100"
+            metric_name = "vLLM Pod KV Cache Usage"
+            y_label = y_label or "KV Cache Usage (%)"
+        elif args.metric == "vllm_pod_cpu":
+            query = f"sum(rate(container_cpu_usage_seconds_total{{namespace=\"{args.namespace}\", container=\"modelserver\"}}[1m])) by (pod) * 1000"
+            metric_name = "Pod CPU Usage"
+            y_label = y_label or "CPU Usage (mcores)"
+        elif args.metric == "epp_pod_queue":
+            query = f"inference_pool_per_pod_queue_size{{namespace=\"{args.namespace}\"}}"
+            metric_name = "EPP Pod Queue Size"
+            y_label = y_label or "Queue Size"
 
     print(f"Querying GMP with: {query}")
-    values = gmp_query_range(args.project, query, start_time, end_time, step="15s")
+    series_list = gmp_query_range(args.project, query, start_time, end_time, step="15s")
     
-    if not values:
+    if not series_list:
         print("❌ Error: No metric data returned from GMP. Check your project ID, namespace, and if the metric exists for the time range.")
         sys.exit(1)
         
-    print(f"Successfully retrieved {len(values)} data points.")
+    total_points = sum(len(s.get("values", [])) for s in series_list)
+    print(f"Successfully retrieved {len(series_list)} series with {total_points} total data points.")
     
     # Plot
     if args.output:
         output_path = args.output
-        # Ensure parent directory exists
         parent_dir = os.path.dirname(os.path.abspath(output_path))
         os.makedirs(parent_dir, exist_ok=True)
     else:
@@ -288,7 +384,7 @@ def main():
             output_filename = "custom_metric_timeseries.png"
         output_path = os.path.join(results_dir, output_filename)
     
-    plot_timeseries(values, stage_timings, output_path, metric_name, y_label)
+    plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping)
 
 if __name__ == "__main__":
     main()

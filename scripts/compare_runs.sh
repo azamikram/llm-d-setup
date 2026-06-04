@@ -144,6 +144,17 @@ else
       "$PATH_B/extracted_ladder_metrics.csv" \
       "$LABEL_A" \
       "$LABEL_B" > "$LOG_DIR/compare.log"
+
+  if [ -f "$PATH_A/per_request_lifecycle_metrics.json" ] && [ -f "$PATH_B/per_request_lifecycle_metrics.json" ]; then
+    echo -e "\n==================================================================" >> "$LOG_DIR/compare.log"
+    echo "  CACHE METRICS COMPARISON (Prompt Tokens)" >> "$LOG_DIR/compare.log"
+    echo -e "==================================================================\n" >> "$LOG_DIR/compare.log"
+    python3 "$WORKSPACE_ROOT/scripts/metrics/compare_cache.py" \
+        "$PATH_A/per_request_lifecycle_metrics.json" \
+        "$PATH_B/per_request_lifecycle_metrics.json" \
+        --label-a "$LABEL_A" \
+        --label-b "$LABEL_B" >> "$LOG_DIR/compare.log"
+  fi
 fi
 
 echo "=================================================================="
