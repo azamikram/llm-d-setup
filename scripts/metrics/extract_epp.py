@@ -9,6 +9,8 @@ import re
 import subprocess
 import urllib.request
 import urllib.parse
+import urllib.error
+import time
 import datetime
 import calendar
 
@@ -41,16 +43,31 @@ def gmp_query(project, query, eval_time):
         f"{gmp_url}?{params}",
         headers={"Authorization": f"Bearer {token}"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            payload = json.loads(r.read())
-        result = payload.get("data", {}).get("result", [])
-        if not result:
+    
+    max_retries = 5
+    backoff = 2
+    
+    for attempt in range(max_retries):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                payload = json.loads(r.read())
+            result = payload.get("data", {}).get("result", [])
+            if not result:
+                return 0.0
+            return float(result[0]["value"][1])
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                if attempt < max_retries - 1:
+                    sleep_time = backoff ** attempt
+                    print(f"Warning: GMP query rate limited (429). Retrying in {sleep_time}s...", file=sys.stderr)
+                    time.sleep(sleep_time)
+                    continue
+            print(f"Warning: GMP query failed for metric: {query}. HTTP Error: {e.code} {e.reason}", file=sys.stderr)
             return 0.0
-        return float(result[0]["value"][1])
-    except Exception as e:
-        print(f"Warning: GMP query failed for metric: {query}. Error: {e}", file=sys.stderr)
-        return 0.0
+        except Exception as e:
+            print(f"Warning: GMP query failed for metric: {query}. Error: {e}", file=sys.stderr)
+            return 0.0
+    return 0.0
 
 def get_eval_window(run_start, cumulative_offset, duration):
     stage_start = run_start + int(cumulative_offset)
@@ -74,11 +91,19 @@ def parse_stdout_log(results_dir, is_gcs=False):
                 proc = subprocess.Popen(["gsutil", "cat", log_url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
                 lines_iterator = proc.stdout
             except subprocess.CalledProcessError:
-                return None
+                log_url = f"{results_dir}/harness.log"
+                try:
+                    subprocess.check_call(["gsutil", "ls", log_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    proc = subprocess.Popen(["gsutil", "cat", log_url], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                    lines_iterator = proc.stdout
+                except subprocess.CalledProcessError:
+                    return None
         else:
             log_path = os.path.join(results_dir, "stdout.log")
             if not os.path.exists(log_path):
-                return None
+                log_path = os.path.join(results_dir, "harness.log")
+                if not os.path.exists(log_path):
+                    return None
             lines_iterator = open(log_path, 'r')
 
         if lines_iterator:
@@ -131,7 +156,12 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             run_start = int(dir_name)
             print(f"Detected run start timestamp from folder (pure timestamp): {run_start}")
         else:
-            if is_gcs:
+            # Try to find any 10-digit timestamp in the full results path (e.g. results/.../metric_refresh_1780531601/interval_200)
+            match_any = re.search(r'(?:^|[^0-9])(1[78][0-9]{8})(?:$|[^0-9])', os.path.abspath(results_dir))
+            if match_any:
+                run_start = int(match_any.group(1))
+                print(f"Detected run start timestamp from results path: {run_start}")
+            elif is_gcs:
                 match_gcs = re.search(r'_(\d{10})_', results_dir)
                 if match_gcs:
                     run_start = int(match_gcs.group(1))

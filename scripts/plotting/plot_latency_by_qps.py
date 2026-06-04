@@ -2,12 +2,15 @@
 import csv
 import sys
 import os
+import argparse
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 def read_csv(path):
     data = []
+    if not path or not os.path.exists(path):
+        return data
     with open(path, 'r') as f:
         reader = csv.DictReader(f)
         for row in reader:
@@ -22,16 +25,43 @@ def read_csv(path):
             data.append(parsed_row)
     return data
 
-def plot_throughput_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, output_path):
+def merge_metrics(ladder_data, epp_data):
+    merged = {}
+    for row in ladder_data:
+        stage = int(row.get("Stage", -1))
+        if stage > 0: # Skip warmup
+            merged[stage] = row
+
+    for row in epp_data:
+        stage = int(row.get("Stage", -1))
+        if stage in merged:
+            merged[stage].update({
+                "EPP CPU (mcores)": row.get("EPP CPU (mcores)", 0.0),
+                "EPP Envoy CPU (mcores)": row.get("EPP Envoy CPU (mcores)", 0.0),
+                "Sched Latency p90 (ms)": row.get("Sched Latency p90 (ms)", 0.0),
+            })
+            
+    # Fill defaults if EPP is missing
+    for stage_num, s_data in merged.items():
+        if "EPP CPU (mcores)" not in s_data:
+            s_data.update({
+                "EPP CPU (mcores)": 0.0,
+                "EPP Envoy CPU (mcores)": 0.0,
+                "Sched Latency p90 (ms)": 0.0,
+            })
+            
+    sorted_stages = sorted(merged.keys())
+    return [merged[s] for s in sorted_stages]
+
+def plot_token_throughput_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, output_path):
     fig, axes = plt.subplots(1, 3, figsize=(18, 5))
-    fig.suptitle("Throughput Comparison vs Target QPS", fontsize=16)
+    fig.suptitle("Token Throughput Comparison vs Target QPS", fontsize=16)
     
     color_a = "blue"
     color_b = "red"
     
     def get_values(stages, col):
         if col == "Total t/s":
-            # Fallback if "Total t/s" is not in CSV
             return [r.get("Total t/s", r.get("Input t/s", 0.0) + r.get("Output t/s", 0.0)) for r in stages]
         return [r.get(col, 0.0) for r in stages]
         
@@ -66,7 +96,7 @@ def plot_throughput_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, o
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close()
-    print(f"Saved comparative throughput plot to: {output_path}")
+    print(f"Saved comparative token throughput plot to: {output_path}")
 
 def plot_latency_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, output_path):
     fig, axes = plt.subplots(2, 3, figsize=(18, 10), sharex=True)
@@ -137,47 +167,133 @@ def plot_latency_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, outp
     plt.close()
     print(f"Saved comparative latency plot to: {output_path}")
 
+def plot_request_throughput_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, output_path):
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    fig.suptitle("Request Throughput & Success Comparison vs Target QPS", fontsize=16)
+    
+    color_a = "blue"
+    color_b = "red"
+    
+    # Subplot 1: Achieved QPS
+    axes[0].plot(x_a, [r.get("Achieved QPS", 0.0) for r in stages_a], "o-", color=color_a, label=label_a)
+    axes[0].plot(x_b, [r.get("Achieved QPS", 0.0) for r in stages_b], "x--", color=color_b, label=label_b)
+    # Plot ideal line (y=x)
+    max_qps = max(max(x_a) if x_a else 0, max(x_b) if x_b else 0)
+    axes[0].plot([0, max_qps], [0, max_qps], "k--", alpha=0.5, label="Ideal")
+    axes[0].set_title("Achieved QPS")
+    axes[0].set_xlabel("Target QPS")
+    axes[0].set_ylabel("QPS")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+    
+    # Subplot 2: Success Rate
+    axes[1].plot(x_a, [r.get("Success Rate (%)", 0.0) for r in stages_a], "o-", color=color_a, label=label_a)
+    axes[1].plot(x_b, [r.get("Success Rate (%)", 0.0) for r in stages_b], "x--", color=color_b, label=label_b)
+    axes[1].set_title("Success Rate (%)")
+    axes[1].set_xlabel("Target QPS")
+    axes[1].set_ylabel("Percentage")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+    
+    plt.tight_layout()
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved comparative request throughput plot to: {output_path}")
+
+def plot_cpu_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, output_path):
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    fig.suptitle("CPU Usage Comparison vs Target QPS", fontsize=16)
+    
+    color_a = "blue"
+    color_b = "red"
+    
+    # Subplot 1: vLLM CPU
+    x_vllm_a = [r["Target QPS"] for r in stages_a if r.get("vLLM CPU (mcores)", 0.0) > 0]
+    y_vllm_a = [r.get("vLLM CPU (mcores)", 0.0) for r in stages_a if r.get("vLLM CPU (mcores)", 0.0) > 0]
+    x_vllm_b = [r["Target QPS"] for r in stages_b if r.get("vLLM CPU (mcores)", 0.0) > 0]
+    y_vllm_b = [r.get("vLLM CPU (mcores)", 0.0) for r in stages_b if r.get("vLLM CPU (mcores)", 0.0) > 0]
+    
+    if y_vllm_a:
+        axes[0].plot(x_vllm_a, y_vllm_a, "o-", color=color_a, label=label_a)
+    if y_vllm_b:
+        axes[0].plot(x_vllm_b, y_vllm_b, "x--", color=color_b, label=label_b)
+    axes[0].set_title("vLLM CPU (mcores)")
+    axes[0].set_xlabel("Target QPS")
+    axes[0].set_ylabel("mcores")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+    
+    # Subplot 2: EPP CPU
+    x_epp_a = [r["Target QPS"] for r in stages_a if r.get("EPP CPU (mcores)", 0.0) > 0]
+    y_epp_a = [r.get("EPP CPU (mcores)", 0.0) for r in stages_a if r.get("EPP CPU (mcores)", 0.0) > 0]
+    x_epp_b = [r["Target QPS"] for r in stages_b if r.get("EPP CPU (mcores)", 0.0) > 0]
+    y_epp_b = [r.get("EPP CPU (mcores)", 0.0) for r in stages_b if r.get("EPP CPU (mcores)", 0.0) > 0]
+    
+    if y_epp_a:
+        axes[1].plot(x_epp_a, y_epp_a, "o-", color=color_a, label=label_a)
+    if y_epp_b:
+        axes[1].plot(x_epp_b, y_epp_b, "x--", color=color_b, label=label_b)
+    axes[1].set_title("EPP CPU (mcores)")
+    axes[1].set_xlabel("Target QPS")
+    axes[1].set_ylabel("mcores")
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+    
+    plt.tight_layout()
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    plt.savefig(output_path, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved comparative CPU plot to: {output_path}")
+
 def main():
-    if len(sys.argv) < 4:
-        print("Usage: python3 plot_comparison.py <csv_a> <csv_b> <output_base_path> [label_a] [label_b]", file=sys.stderr)
+    parser = argparse.ArgumentParser(description="Compare metrics from two runs vs QPS.")
+    parser.add_argument("ladder_csv_a", help="Path to extracted_ladder_metrics.csv for Run A")
+    parser.add_argument("ladder_csv_b", help="Path to extracted_ladder_metrics.csv for Run B")
+    parser.add_argument("output_base_path", help="Base path for output plots (e.g. results/detailed.png)")
+    parser.add_argument("label_a", nargs="?", default="Run A", help="Label for Run A")
+    parser.add_argument("label_b", nargs="?", default="Run B", help="Label for Run B")
+    parser.add_argument("--epp-csv-a", help="Path to extracted_epp_metrics.csv for Run A (optional)")
+    parser.add_argument("--epp-csv-b", help="Path to extracted_epp_metrics.csv for Run B (optional)")
+    
+    args = parser.parse_args()
+    
+    data_ladder_a = read_csv(args.ladder_csv_a)
+    data_ladder_b = read_csv(args.ladder_csv_b)
+    
+    data_epp_a = read_csv(args.epp_csv_a) if args.epp_csv_a else []
+    data_epp_b = read_csv(args.epp_csv_b) if args.epp_csv_b else []
+    
+    stages_a = merge_metrics(data_ladder_a, data_epp_a)
+    stages_b = merge_metrics(data_ladder_b, data_epp_b)
+    
+    if not stages_a or not stages_b:
+        print("Error: No data found to plot.", file=sys.stderr)
         sys.exit(1)
         
-    csv_a = sys.argv[1]
-    csv_b = sys.argv[2]
-    output_base_path = sys.argv[3]
-    label_a = sys.argv[4] if len(sys.argv) > 4 else "A"
-    label_b = sys.argv[5] if len(sys.argv) > 5 else "B"
-    
-    if not os.path.exists(csv_a) or not os.path.exists(csv_b):
-        print("Error: One or both CSV files not found.", file=sys.stderr)
-        sys.exit(1)
-        
-    data_a = read_csv(csv_a)
-    data_b = read_csv(csv_b)
-    
-    # Filter stages > 0
-    stages_a = [r for r in data_a if int(r.get("Stage", 0)) > 0]
-    stages_b = [r for r in data_b if int(r.get("Stage", 0)) > 0]
-    
-    # Sort by Target QPS
-    stages_a.sort(key=lambda x: x["Target QPS"])
-    stages_b.sort(key=lambda x: x["Target QPS"])
-    
     x_a = [r["Target QPS"] for r in stages_a]
     x_b = [r["Target QPS"] for r in stages_b]
     
-    base_dir = os.path.dirname(output_base_path)
-    base_name = os.path.basename(output_base_path)
+    base_dir = os.path.dirname(args.output_base_path)
+    base_name = os.path.basename(args.output_base_path)
     name_no_ext, ext = os.path.splitext(base_name)
     
-    latency_out_path = os.path.join(base_dir, f"{name_no_ext}_latency{ext}")
-    throughput_out_path = os.path.join(base_dir, f"{name_no_ext}_throughput{ext}")
+    latency_out = os.path.join(base_dir, f"{name_no_ext}_latency{ext}")
+    token_throughput_out = os.path.join(base_dir, f"{name_no_ext}_token_throughput{ext}")
+    req_throughput_out = os.path.join(base_dir, f"{name_no_ext}_throughput{ext}")
+    cpu_out = os.path.join(base_dir, f"{name_no_ext}_cpu{ext}")
     
     print("📊 Plotting comparative latency curves...")
-    plot_latency_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, latency_out_path)
+    plot_latency_comparison(stages_a, stages_b, x_a, x_b, args.label_a, args.label_b, latency_out)
     
-    print("📊 Plotting comparative throughput curves...")
-    plot_throughput_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, throughput_out_path)
+    print("📊 Plotting comparative token throughput curves...")
+    plot_token_throughput_comparison(stages_a, stages_b, x_a, x_b, args.label_a, args.label_b, token_throughput_out)
+    
+    print("📊 Plotting comparative request throughput curves...")
+    plot_request_throughput_comparison(stages_a, stages_b, x_a, x_b, args.label_a, args.label_b, req_throughput_out)
+    
+    print("📊 Plotting comparative CPU curves...")
+    plot_cpu_comparison(stages_a, stages_b, x_a, x_b, args.label_a, args.label_b, cpu_out)
 
 if __name__ == "__main__":
     main()

@@ -3,11 +3,12 @@ import csv
 import sys
 import os
 import re
-import datetime
-import calendar
+import argparse
 
 def read_csv(path):
     data = []
+    if not path or not os.path.exists(path):
+        return data
     with open(path, 'r') as f:
         reader = csv.DictReader(f)
         for row in reader:
@@ -21,6 +22,34 @@ def read_csv(path):
                     parsed_row[clean_k] = clean_v
             data.append(parsed_row)
     return data
+
+def merge_metrics(ladder_data, epp_data):
+    merged = {}
+    for row in ladder_data:
+        stage = int(row.get("Stage", -1))
+        if stage > 0: # Skip warmup
+            merged[stage] = row
+
+    for row in epp_data:
+        stage = int(row.get("Stage", -1))
+        if stage in merged:
+            merged[stage].update({
+                "EPP CPU (mcores)": row.get("EPP CPU (mcores)", 0.0),
+                "EPP Envoy CPU (mcores)": row.get("EPP Envoy CPU (mcores)", 0.0),
+                "Sched Latency p90 (ms)": row.get("Sched Latency p90 (ms)", 0.0),
+            })
+            
+    # Fill defaults if EPP is missing
+    for stage_num, s_data in merged.items():
+        if "EPP CPU (mcores)" not in s_data:
+            s_data.update({
+                "EPP CPU (mcores)": 0.0,
+                "EPP Envoy CPU (mcores)": 0.0,
+                "Sched Latency p90 (ms)": 0.0,
+            })
+            
+    sorted_stages = sorted(merged.keys())
+    return [merged[s] for s in sorted_stages]
 
 def compare_metrics(val_a, val_b, metric_name):
     lower_is_better = any(x in metric_name.lower() for x in ["latency", "ttft", "tpot", "e2e", "duration", "queue", "failure", "err"])
@@ -47,34 +76,34 @@ def compare_metrics(val_a, val_b, metric_name):
     return delta, pct, f"{color}{sign}{delta:.2f} ({sign}{pct:.1f}%){RESET}"
 
 def main():
-    if len(sys.argv) < 3:
-        print("Usage: python3 compare_experiments.py <csv_a> <csv_b> [label_a] [label_b]", file=sys.stderr)
-        sys.exit(1)
-        
-    csv_a = sys.argv[1]
-    csv_b = sys.argv[2]
-    label_a = sys.argv[3] if len(sys.argv) > 3 else "A"
-    label_b = sys.argv[4] if len(sys.argv) > 4 else "B"
+    parser = argparse.ArgumentParser(description="Generate comparative table from two runs.")
+    parser.add_argument("ladder_csv_a", help="Path to extracted_ladder_metrics.csv for Run A")
+    parser.add_argument("ladder_csv_b", help="Path to extracted_ladder_metrics.csv for Run B")
+    parser.add_argument("label_a", nargs="?", default="A", help="Label for Run A")
+    parser.add_argument("label_b", nargs="?", default="B", help="Label for Run B")
+    parser.add_argument("--epp-csv-a", help="Path to extracted_epp_metrics.csv for Run A (optional)")
+    parser.add_argument("--epp-csv-b", help="Path to extracted_epp_metrics.csv for Run B (optional)")
     
-    if not os.path.exists(csv_a):
-        print(f"Error: File '{csv_a}' not found.", file=sys.stderr)
-        sys.exit(1)
-    if not os.path.exists(csv_b):
-        print(f"Error: File '{csv_b}' not found.", file=sys.stderr)
-        sys.exit(1)
-        
-    data_a = read_csv(csv_a)
-    data_b = read_csv(csv_b)
+    args = parser.parse_args()
     
-    map_a = {int(row["Stage"]): row for row in data_a if "Stage" in row and row["Stage"] != ""}
-    map_b = {int(row["Stage"]): row for row in data_b if "Stage" in row and row["Stage"] != ""}
+    data_ladder_a = read_csv(args.ladder_csv_a)
+    data_ladder_b = read_csv(args.ladder_csv_b)
+    
+    data_epp_a = read_csv(args.epp_csv_a) if args.epp_csv_a else []
+    data_epp_b = read_csv(args.epp_csv_b) if args.epp_csv_b else []
+    
+    stages_a = merge_metrics(data_ladder_a, data_epp_a)
+    stages_b = merge_metrics(data_ladder_b, data_epp_b)
+    
+    map_a = {int(row["Stage"]): row for row in stages_a}
+    map_b = {int(row["Stage"]): row for row in stages_b}
     
     common_stages = sorted(list(set(map_a.keys()) & set(map_b.keys())))
     if not common_stages:
-        print("Error: No matching stages found between the two CSV files.", file=sys.stderr)
+        print("Error: No matching stages found between the two runs.", file=sys.stderr)
         sys.exit(1)
         
-    headers_a = list(data_a[0].keys())
+    sample_row = stages_a[0] if stages_a else {}
     
     metrics_to_compare = [
         "Target QPS", "Achieved QPS", "Success Rate (%)",
@@ -85,16 +114,17 @@ def main():
         "Prefix Hit Rate (%)", "Prefix Cache Hit Rate (%)",
         "KV Cache Mean (%)", "EPP Pool KV Cache Mean (%)",
         "Backend Queue Size", "EPP Pool Avg Queue Size",
+        "vLLM CPU (mcores)", "EPP CPU (mcores)", "EPP Envoy CPU (mcores)",
         "Sched Success", "Sched Failure",
         "EPP Req Total", "EPP Err Total",
         "Sched Latency p50 (ms)", "Sched Latency p90 (ms)"
     ]
     
-    active_metrics = [m for m in metrics_to_compare if m in headers_a]
+    active_metrics = [m for m in metrics_to_compare if m in sample_row or m in (stages_b[0] if stages_b else {})]
     
-    print(f"\n### Comparing Experiment {label_a} vs {label_b}\n")
-    print(f"Baseline ({label_a}): {csv_a}")
-    print(f"Variant  ({label_b}): {csv_b}\n")
+    print(f"\n### Comparing Experiment {args.label_a} vs {args.label_b}\n")
+    print(f"Baseline ({args.label_a}): {args.ladder_csv_a}")
+    print(f"Variant  ({args.label_b}): {args.ladder_csv_b}\n")
     
     for stage in common_stages:
         row_a = map_a[stage]
@@ -104,7 +134,7 @@ def main():
         print(f" STAGE {stage} (Target QPS: {row_a.get('Target QPS', row_b.get('Target QPS', '?'))})")
         print(f"==================================================================")
         
-        headers = ["Metric", f"Baseline ({label_a})", f"Variant ({label_b})", "Delta"]
+        headers = ["Metric", f"Baseline ({args.label_a})", f"Variant ({args.label_b})", "Delta"]
         widths = [30, 20, 20, 25]
         
         header_row = " | ".join(f"{h:<{widths[i]}}" for i, h in enumerate(headers))
@@ -130,6 +160,9 @@ def main():
                 unit = "ms" if "ms" in metric else "s"
                 fmt_a = f"{val_a:.2f}{unit}"
                 fmt_b = f"{val_b:.2f}{unit}"
+            elif "cpu" in metric.lower():
+                fmt_a = f"{val_a:.0f}m"
+                fmt_b = f"{val_b:.0f}m"
             else:
                 fmt_a = f"{val_a:.0f}"
                 fmt_b = f"{val_b:.0f}"

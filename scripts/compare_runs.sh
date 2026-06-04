@@ -131,19 +131,34 @@ if [ ! -f "$PATH_A/extracted_ladder_metrics.csv" ] || [ ! -f "$PATH_B/extracted_
   echo "⚠️ Warning: extracted_ladder_metrics.csv missing from one or both run folders. Skipping detailed comparison charts."
 else
   echo "📊 Generating comparative performance charts..."
-  python3 "$PLOTTING_DIR/plot_latency_by_qps.py" \
-      "$PATH_A/extracted_ladder_metrics.csv" \
-      "$PATH_B/extracted_ladder_metrics.csv" \
-      "$FIGURES_DIR/detailed.png" \
-      "$LABEL_A" \
+  PLOT_LADDER_ARGS=(
+      "$PATH_A/extracted_ladder_metrics.csv"
+      "$PATH_B/extracted_ladder_metrics.csv"
+      "$FIGURES_DIR/detailed.png"
+      "$LABEL_A"
       "$LABEL_B"
+  )
+  if [ -f "$PATH_A/extracted_epp_metrics.csv" ]; then
+    PLOT_LADDER_ARGS+=("--epp-csv-a" "$PATH_A/extracted_epp_metrics.csv")
+  fi
+  if [ -f "$PATH_B/extracted_epp_metrics.csv" ]; then
+    PLOT_LADDER_ARGS+=("--epp-csv-b" "$PATH_B/extracted_epp_metrics.csv")
+  fi
+  python3 "$PLOTTING_DIR/plot_latency_by_qps.py" "${PLOT_LADDER_ARGS[@]}"
 
-  echo "📊 Generating console comparative table..."
-  python3 "$PLOTTING_DIR/generate_comparison_table.py" \
-      "$PATH_A/extracted_ladder_metrics.csv" \
-      "$PATH_B/extracted_ladder_metrics.csv" \
-      "$LABEL_A" \
-      "$LABEL_B" > "$LOG_DIR/compare.log"
+  TABLE_ARGS=(
+      "$PATH_A/extracted_ladder_metrics.csv"
+      "$PATH_B/extracted_ladder_metrics.csv"
+      "$LABEL_A"
+      "$LABEL_B"
+  )
+  if [ -f "$PATH_A/extracted_epp_metrics.csv" ]; then
+    TABLE_ARGS+=("--epp-csv-a" "$PATH_A/extracted_epp_metrics.csv")
+  fi
+  if [ -f "$PATH_B/extracted_epp_metrics.csv" ]; then
+    TABLE_ARGS+=("--epp-csv-b" "$PATH_B/extracted_epp_metrics.csv")
+  fi
+  python3 "$PLOTTING_DIR/generate_comparison_table.py" "${TABLE_ARGS[@]}" > "$LOG_DIR/compare.log"
 
   if [ -f "$PATH_A/per_request_lifecycle_metrics.json" ] && [ -f "$PATH_B/per_request_lifecycle_metrics.json" ]; then
     echo -e "\n==================================================================" >> "$LOG_DIR/compare.log"

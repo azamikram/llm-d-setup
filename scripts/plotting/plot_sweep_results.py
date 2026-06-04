@@ -14,50 +14,60 @@ try:
 except ImportError:
     HAS_MATPLOTLIB = False
 
-def parse_ladder_csv(csv_path, target_stage=1):
-    if not os.path.exists(csv_path):
-        print(f"Warning: CSV file not found: {csv_path}", file=sys.stderr)
-        return None
+def read_csv(path):
+    data = []
+    if not os.path.exists(path):
+        return data
     try:
-        with open(csv_path, 'r') as f:
+        with open(path, 'r') as f:
             reader = csv.DictReader(f)
             for row in reader:
-                if int(row.get("Stage", -1)) == target_stage:
-                    return {
-                        "Target QPS": float(row.get("Target QPS", 0) or 0),
-                        "Achieved QPS": float(row.get("Achieved QPS", 0) or 0),
-                        "Success Rate (%)": float(row.get("Success Rate (%)", 0) or 0),
-                        "TTFT p50 (s)": float(row.get("TTFT p50 (s)", 0) or 0),
-                        "TTFT p90 (s)": float(row.get("TTFT p90 (s)", 0) or 0),
-                        "TTFT p99 (s)": float(row.get("TTFT p99 (s)", 0) or 0),
-                        "TPOT p50 (ms)": float(row.get("TPOT p50 (ms)", 0) or 0),
-                        "TPOT p90 (ms)": float(row.get("TPOT p90 (ms)", 0) or 0),
-                        "TPOT p99 (ms)": float(row.get("TPOT p99 (ms)", 0) or 0),
-                        "E2E p50 (s)": float(row.get("E2E p50 (s)", 0) or 0),
-                        "E2E p90 (s)": float(row.get("E2E p90 (s)", 0) or 0),
-                        "E2E p99 (s)": float(row.get("E2E p99 (s)", 0) or 0),
-                        "vLLM CPU (mcores)": float(row.get("vLLM CPU (mcores)", 0) or 0),
-                    }
+                parsed_row = {}
+                for k, v in row.items():
+                    clean_k = k.strip() if k else ""
+                    clean_v = v.strip() if v else ""
+                    try:
+                        parsed_row[clean_k] = float(clean_v)
+                    except ValueError:
+                        parsed_row[clean_k] = clean_v
+                data.append(parsed_row)
     except Exception as e:
-        print(f"Error parsing CSV {csv_path}: {e}", file=sys.stderr)
-    return None
+        print(f"Error reading CSV {path}: {e}", file=sys.stderr)
+    return data
 
-def parse_epp_csv(csv_path, target_stage=1):
-    if not os.path.exists(csv_path):
-        return None
-    try:
-        with open(csv_path, 'r') as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                if int(row.get("Stage", -1)) == target_stage:
-                    return {
-                        "EPP CPU (mcores)": float(row.get("EPP CPU (mcores)", 0) or 0),
-                        "EPP Envoy CPU (mcores)": float(row.get("EPP Envoy CPU (mcores)", 0) or 0),
-                        "Sched Latency p90 (ms)": float(row.get("Sched Latency p90 (ms)", 0) or 0),
-                    }
-    except Exception as e:
-        print(f"Error parsing EPP CSV {csv_path}: {e}", file=sys.stderr)
-    return None
+def parse_ladder_csv(csv_path):
+    stages = []
+    data = read_csv(csv_path)
+    for row in data:
+        stages.append({
+            "Stage": int(row.get("Stage", -1)),
+            "Target QPS": float(row.get("Target QPS", 0) or 0),
+            "Achieved QPS": float(row.get("Achieved QPS", 0) or 0),
+            "Success Rate (%)": float(row.get("Success Rate (%)", 0) or 0),
+            "TTFT p50 (s)": float(row.get("TTFT p50 (s)", 0) or 0),
+            "TTFT p90 (s)": float(row.get("TTFT p90 (s)", 0) or 0),
+            "TTFT p99 (s)": float(row.get("TTFT p99 (s)", 0) or 0),
+            "TPOT p50 (ms)": float(row.get("TPOT p50 (ms)", 0) or 0),
+            "TPOT p90 (ms)": float(row.get("TPOT p90 (ms)", 0) or 0),
+            "TPOT p99 (ms)": float(row.get("TPOT p99 (ms)", 0) or 0),
+            "E2E p50 (s)": float(row.get("E2E p50 (s)", 0) or 0),
+            "E2E p90 (s)": float(row.get("E2E p90 (s)", 0) or 0),
+            "E2E p99 (s)": float(row.get("E2E p99 (s)", 0) or 0),
+            "vLLM CPU (mcores)": float(row.get("vLLM CPU (mcores)", 0) or 0),
+        })
+    return stages
+
+def parse_epp_csv(csv_path):
+    stages = []
+    data = read_csv(csv_path)
+    for row in data:
+        stages.append({
+            "Stage": int(row.get("Stage", -1)),
+            "EPP CPU (mcores)": float(row.get("EPP CPU (mcores)", 0) or 0),
+            "EPP Envoy CPU (mcores)": float(row.get("EPP Envoy CPU (mcores)", 0) or 0),
+            "Sched Latency p90 (ms)": float(row.get("Sched Latency p90 (ms)", 0) or 0),
+        })
+    return stages
 
 def main():
     parser = argparse.ArgumentParser(
@@ -86,7 +96,7 @@ def main():
     pattern = os.path.join(args.sweep_dir, "interval_*")
     interval_dirs = glob.glob(pattern)
     
-    sweep_data = []
+    all_data = []
     
     for d in interval_dirs:
         dirname = os.path.basename(d)
@@ -96,20 +106,40 @@ def main():
         interval = int(match.group(1))
         
         csv_path = os.path.join(d, "extracted_ladder_metrics.csv")
-        metrics = parse_ladder_csv(csv_path, args.stage)
+        ladder_stages = parse_ladder_csv(csv_path)
         
         epp_csv_path = os.path.join(d, "extracted_epp_metrics.csv")
-        epp_metrics = parse_epp_csv(epp_csv_path, args.stage)
+        epp_stages = parse_epp_csv(epp_csv_path)
         
-        if metrics:
-            metrics["Interval (ms)"] = interval
-            if epp_metrics:
-                metrics.update(epp_metrics)
-            else:
-                metrics["EPP CPU (mcores)"] = 0.0
-                metrics["EPP Envoy CPU (mcores)"] = 0.0
-                metrics["Sched Latency p90 (ms)"] = 0.0
-            sweep_data.append(metrics)
+        # Merge on Stage
+        merged_stages = {}
+        for s in ladder_stages:
+            stage_num = s["Stage"]
+            if stage_num > 0: # Skip warmup
+                s["Interval (ms)"] = interval
+                merged_stages[stage_num] = s
+                
+        for s in epp_stages:
+            stage_num = s["Stage"]
+            if stage_num in merged_stages:
+                merged_stages[stage_num].update({
+                    "EPP CPU (mcores)": s.get("EPP CPU (mcores)", 0.0),
+                    "EPP Envoy CPU (mcores)": s.get("EPP Envoy CPU (mcores)", 0.0),
+                    "Sched Latency p90 (ms)": s.get("Sched Latency p90 (ms)", 0.0),
+                })
+                
+        # Fill defaults for EPP if missing
+        for s_num, s_data in merged_stages.items():
+            if "EPP CPU (mcores)" not in s_data:
+                s_data.update({
+                    "EPP CPU (mcores)": 0.0,
+                    "EPP Envoy CPU (mcores)": 0.0,
+                    "Sched Latency p90 (ms)": 0.0,
+                })
+            all_data.append(s_data)
+            
+    # Filter for the summary stage
+    sweep_data = [row for row in all_data if row["Stage"] == args.stage]
             
     if not sweep_data:
         print("Error: No metrics could be extracted from sweep directory.", file=sys.stderr)
@@ -194,6 +224,134 @@ def main():
     plt.tight_layout()
     plt.savefig(args.output, dpi=150, bbox_inches="tight")
     print(f"\nSaved summary plot to: {args.output}")
+    
+    # --- Generate QPS Scaling Plots ---
+    output_dir = os.path.dirname(args.output) or "."
+    
+    # Group by interval for QPS scaling plots
+    datasets = {}
+    for row in all_data:
+        interval = row["Interval (ms)"]
+        if interval not in datasets:
+            datasets[interval] = []
+        datasets[interval].append(row)
+        
+    # Sort stages within each interval by QPS
+    for interval in datasets:
+        datasets[interval].sort(key=lambda x: x["Target QPS"])
+        
+    # We will use a colormap to get distinct colors for each interval
+    cmap = plt.get_cmap("viridis")
+    sorted_intervals = sorted(list(datasets.keys()))
+    num_intervals = len(sorted_intervals)
+    colors = {interval: cmap(i / max(1, num_intervals - 1)) for i, interval in enumerate(sorted_intervals)}
+    
+    # Plot 1: Latency vs QPS (TTFT p90, TPOT p90, E2E p90)
+    fig_lat, axes_lat = plt.subplots(1, 3, figsize=(18, 5))
+    fig_lat.suptitle("Latency Metrics vs Target QPS (by Interval)", fontsize=16)
+    
+    for interval in sorted_intervals:
+        data = datasets[interval]
+        x = [r["Target QPS"] for r in data]
+        label = f"{interval}ms"
+        color = colors[interval]
+        
+        axes_lat[0].plot(x, [r.get("TTFT p90 (s)", 0.0) for r in data], "o-", color=color, label=label)
+        axes_lat[1].plot(x, [r.get("TPOT p90 (ms)", 0.0) for r in data], "x-", color=color, label=label)
+        axes_lat[2].plot(x, [r.get("E2E p90 (s)", 0.0) for r in data], "s-", color=color, label=label)
+        
+    axes_lat[0].set_title("TTFT p90 (s)")
+    axes_lat[0].set_xlabel("Target QPS")
+    axes_lat[0].set_ylabel("Seconds")
+    axes_lat[0].grid(True, alpha=0.3)
+    axes_lat[0].legend()
+    
+    axes_lat[1].set_title("TPOT p90 (ms)")
+    axes_lat[1].set_xlabel("Target QPS")
+    axes_lat[1].set_ylabel("Milliseconds")
+    axes_lat[1].grid(True, alpha=0.3)
+    axes_lat[1].legend()
+    
+    axes_lat[2].set_title("E2E p90 (s)")
+    axes_lat[2].set_xlabel("Target QPS")
+    axes_lat[2].set_ylabel("Seconds")
+    axes_lat[2].grid(True, alpha=0.3)
+    axes_lat[2].legend()
+    
+    plt.tight_layout()
+    lat_out = os.path.join(output_dir, "qps_scaling_latency.png")
+    plt.savefig(lat_out, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved QPS scaling latency plot to: {lat_out}")
+    
+    # Plot 2: CPU vs QPS (vLLM CPU, EPP CPU)
+    fig_cpu, axes_cpu = plt.subplots(1, 2, figsize=(14, 5))
+    fig_cpu.suptitle("CPU Usage vs Target QPS (by Interval)", fontsize=16)
+    
+    for interval in sorted_intervals:
+        data = datasets[interval]
+        color = colors[interval]
+        label = f"{interval}ms"
+        
+        # Filter out rows where CPU is 0 (failed queries) to avoid plotting false 0s
+        x_vllm = [r["Target QPS"] for r in data if r.get("vLLM CPU (mcores)", 0.0) > 0]
+        y_vllm = [r.get("vLLM CPU (mcores)", 0.0) for r in data if r.get("vLLM CPU (mcores)", 0.0) > 0]
+        if y_vllm:
+            axes_cpu[0].plot(x_vllm, y_vllm, "o-", color=color, label=label)
+            
+        x_epp = [r["Target QPS"] for r in data if r.get("EPP CPU (mcores)", 0.0) > 0]
+        y_epp = [r.get("EPP CPU (mcores)", 0.0) for r in data if r.get("EPP CPU (mcores)", 0.0) > 0]
+        if y_epp:
+            axes_cpu[1].plot(x_epp, y_epp, "x-", color=color, label=label)
+            
+    axes_cpu[0].set_title("vLLM CPU (mcores)")
+    axes_cpu[0].set_xlabel("Target QPS")
+    axes_cpu[0].set_ylabel("mcores")
+    axes_cpu[0].grid(True, alpha=0.3)
+    axes_cpu[0].legend()
+    
+    axes_cpu[1].set_title("EPP CPU (mcores)")
+    axes_cpu[1].set_xlabel("Target QPS")
+    axes_cpu[1].set_ylabel("mcores")
+    axes_cpu[1].grid(True, alpha=0.3)
+    axes_cpu[1].legend()
+    
+    plt.tight_layout()
+    cpu_out = os.path.join(output_dir, "qps_scaling_cpu.png")
+    plt.savefig(cpu_out, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved QPS scaling CPU plot to: {cpu_out}")
+    
+    # Plot 3: Throughput & Success Rate vs QPS
+    fig_tp, axes_tp = plt.subplots(1, 2, figsize=(14, 5))
+    fig_tp.suptitle("Throughput & Success vs Target QPS (by Interval)", fontsize=16)
+    
+    for interval in sorted_intervals:
+        data = datasets[interval]
+        x = [r["Target QPS"] for r in data]
+        label = f"{interval}ms"
+        color = colors[interval]
+        
+        axes_tp[0].plot(x, [r.get("Achieved QPS", 0.0) for r in data], "o-", color=color, label=label)
+        axes_tp[1].plot(x, [r.get("Success Rate (%)", 0.0) for r in data], "s-", color=color, label=label)
+        
+    axes_tp[0].set_title("Achieved QPS")
+    axes_tp[0].set_xlabel("Target QPS")
+    axes_tp[0].set_ylabel("QPS")
+    axes_tp[0].grid(True, alpha=0.3)
+    axes_tp[0].legend()
+    
+    axes_tp[1].set_title("Success Rate (%)")
+    axes_tp[1].set_xlabel("Target QPS")
+    axes_tp[1].set_ylabel("Percentage")
+    axes_tp[1].grid(True, alpha=0.3)
+    axes_tp[1].legend()
+    
+    plt.tight_layout()
+    tp_out = os.path.join(output_dir, "qps_scaling_throughput.png")
+    plt.savefig(tp_out, dpi=150, bbox_inches="tight")
+    plt.close()
+    print(f"Saved QPS scaling throughput plot to: {tp_out}")
 
 if __name__ == "__main__":
     main()
