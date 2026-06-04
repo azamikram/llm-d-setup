@@ -119,11 +119,18 @@ kubectl get service ${RELEASE_NAME}-epp -n ${NAMESPACE}
 ```
 
 ### Step 4: Enable Pod Monitoring (For Metrics Collection)
-To allow the metrics collection scripts to pull scheduler performance telemetry (like scheduling latency, KV cache utilization, and prefix cache hits) from GKE Managed Prometheus, apply the PodMonitoring resource:
+To allow the validation and metrics collection scripts to pull telemetry (like replica counts, scheduling latency, KV cache utilization, and prefix cache hits) from GKE Managed Prometheus, you **must** enable monitoring for both EPP and the vLLM model servers in your target namespace:
 
 ```bash
+# Enable monitoring for EPP
 kubectl apply -f configs/epp/podmonitoring.yaml -n sample-ns
+
+# Enable monitoring for vLLM Model Servers
+kubectl apply -f configs/infrastructure/vllm-podmonitoring.yaml -n sample-ns
 ```
+
+> [!IMPORTANT]
+> If you run experiments in parallel using different namespaces, you **must** apply both of these monitoring configurations to each namespace you use (e.g., `-n score-ns`).
 
 ---
 

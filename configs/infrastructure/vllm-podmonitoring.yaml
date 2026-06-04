@@ -1,0 +1,12 @@
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: vllm-decode-monitoring
+spec:
+  endpoints:
+  - interval: 5s
+    path: /metrics
+    port: modelserver
+  selector:
+    matchLabels:
+      llm-d.ai/role: decode

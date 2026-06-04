@@ -32,7 +32,14 @@ workload:                         # yaml configuration for harness workload(s)
       interval: 30.0
       stages:
         # Warmup
-        - rate: 5
+        - rate: 1
+          duration: 30
+
+        - rate: 1
+          duration: 30
+        - rate: 2
+          duration: 30
+        - rate: 3
           duration: 30
     api:
       type: completion
