@@ -521,6 +521,23 @@ def main():
     
     # Generate plots
     plot_metrics(stages, output_dir, has_gmp=(args.project is not None))
+    
+    # Generate Latency CDF plots if local and file exists
+    if not is_gcs:
+        json_path = os.path.join(results_dir, "per_request_lifecycle_metrics.json")
+        if os.path.exists(json_path):
+            cdf_script = os.path.join(os.path.dirname(__file__), "..", "plotting", "plot_latency_cdf.py")
+            if os.path.exists(cdf_script):
+                print("\n📊 Generating Latency CDF plots...")
+                cmd = [
+                    "python3", cdf_script,
+                    json_path,
+                    os.path.join(results_dir, "latency_cdfs.png")
+                ]
+                try:
+                    subprocess.run(cmd, check=True)
+                except subprocess.CalledProcessError as e:
+                    print(f"Warning: Failed to generate CDF plots: {e}", file=sys.stderr)
 
 if __name__ == "__main__":
     main()

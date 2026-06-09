@@ -194,6 +194,20 @@ def main():
             
             results_dirs[interval] = interval_target_dir
             
+            # Generate Time Series Plots for this interval if GCP project is supplied for Prometheus
+            if args.project:
+                print(f"   Generating time-series plots for interval {interval}ms...")
+                ts_cmd = [
+                    "python3", "scripts/plotting/generate_all_timeseries.py",
+                    interval_target_dir,
+                    "--project", args.project,
+                    "--namespace", args.namespace
+                ]
+                try:
+                    subprocess.run(ts_cmd, cwd=setup_dir, check=True)
+                except subprocess.CalledProcessError as e:
+                    print(f"   ⚠️ Warning: Failed to generate time-series plots for interval {interval}ms: {e}", file=sys.stderr)
+            
             if os.path.exists(temp_epp_filename):
                 os.remove(temp_epp_filename)
             if os.path.exists(usecase_results_root):
@@ -218,6 +232,24 @@ def main():
         print(f"✅ Comparative plot saved: {os.path.join(sweep_output_dir, 'sweep_metrics.png')}")
     except subprocess.CalledProcessError as e:
         print(f"⚠️ Warning: Failed to generate sweep comparative plot: {e}", file=sys.stderr)
+        
+    # Generate 2x3 throughput-latency plots (E2E and TTFT)
+    try:
+        print("📊 Generating 2x3 E2E throughput-latency sweep plot...")
+        subprocess.run([
+            "python3", "scripts/plotting/plot_throughput_latency_sweep.py",
+            "--sweep-dir", sweep_output_dir,
+            "--latency-metric", "E2E"
+        ], cwd=setup_dir, check=True)
+        
+        print("📊 Generating 2x3 TTFT throughput-latency sweep plot...")
+        subprocess.run([
+            "python3", "scripts/plotting/plot_throughput_latency_sweep.py",
+            "--sweep-dir", sweep_output_dir,
+            "--latency-metric", "TTFT"
+        ], cwd=setup_dir, check=True)
+    except subprocess.CalledProcessError as e:
+        print(f"⚠️ Warning: Failed to generate throughput-latency sweep plots: {e}", file=sys.stderr)
         
     print("==================================================================")
     print("✅ ALL INTERVAL SWEEP RUNS COMPLETED SUCCESSFULLY!")

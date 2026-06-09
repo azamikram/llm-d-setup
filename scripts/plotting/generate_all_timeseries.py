@@ -73,7 +73,9 @@ def main():
         ("vllm_pod_running", "Running Requests", "vllm_pod_running.png"),
         ("vllm_pod_kv", "KV Cache Usage (%)", "vllm_pod_kv_cache_usage.png"),
         ("vllm_pod_cpu", "CPU Usage (mcores)", "vllm_pod_cpu_usage.png"),
-        ("epp_pod_queue", "Queue Size", "epp_pod_queue_size.png")
+        ("vllm_pod_memory", "Memory Usage (GiB)", "vllm_pod_memory.png"),
+        ("epp_pod_queue", "Queue Size", "epp_pod_queue_size.png"),
+        ("epp_pod_memory", "Memory Usage (GiB)", "epp_pod_memory.png")
     ]
     
     script_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "plot_metric_timeseries.py")

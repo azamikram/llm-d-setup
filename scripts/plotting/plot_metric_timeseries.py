@@ -252,7 +252,8 @@ def main():
         default="epp_kv",
         choices=[
             "epp_kv", "epp_queue", "vllm_kv", "vllm_queue", "active_replicas", 
-            "vllm_pod_waiting", "vllm_pod_running", "vllm_pod_kv", "vllm_pod_cpu", "epp_pod_queue"
+            "vllm_pod_waiting", "vllm_pod_running", "vllm_pod_kv", "vllm_pod_cpu", 
+            "vllm_pod_memory", "epp_pod_queue", "epp_pod_memory"
         ],
         help="Preset metric to plot (default: epp_kv)"
     )
@@ -358,10 +359,18 @@ def main():
             query = f"sum(rate(container_cpu_usage_seconds_total{{namespace=\"{args.namespace}\", container=\"modelserver\"}}[1m])) by (pod) * 1000"
             metric_name = "Pod CPU Usage"
             y_label = y_label or "CPU Usage (mcores)"
+        elif args.metric == "vllm_pod_memory":
+            query = f"sum(container_memory_working_set_bytes{{namespace=\"{args.namespace}\", container=\"modelserver\"}}) by (pod) / 1024 / 1024 / 1024"
+            metric_name = "vLLM Pod Memory Usage"
+            y_label = y_label or "Memory Usage (GiB)"
         elif args.metric == "epp_pod_queue":
             query = f"inference_pool_per_pod_queue_size{{namespace=\"{args.namespace}\"}}"
             metric_name = "EPP Pod Queue Size"
             y_label = y_label or "Queue Size"
+        elif args.metric == "epp_pod_memory":
+            query = f"sum(container_memory_working_set_bytes{{namespace=\"{args.namespace}\", container=\"epp\"}}) by (pod) / 1024 / 1024 / 1024"
+            metric_name = "EPP Pod Memory Usage"
+            y_label = y_label or "Memory Usage (GiB)"
 
     print(f"Querying GMP with: {query}")
     series_list = gmp_query_range(args.project, query, start_time, end_time, step="15s")
