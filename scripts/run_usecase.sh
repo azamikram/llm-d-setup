@@ -19,6 +19,7 @@ PROJECT="${PROJECT:-}" # Optional GCP Project for GMP metrics
 WORKLOAD_CONFIG="$WORKSPACE_ROOT/configs/workloads/bimodal.yaml"
 RUN_HARNESS_SCRIPT="$WORKSPACE_ROOT/scripts/run_harness.sh"
 RESULTS_ROOT_DIR="$WORKSPACE_ROOT/results"
+CAPTURE_EPP_LOGS="false"
 
 function show_usage {
   echo "Usage: $0 -u <usecase-name> [options]"
@@ -30,6 +31,7 @@ function show_usage {
   echo "    -r/--release      Helm release name (default: $RELEASE_NAME)"
   echo "    -v/--version      GAIE Helm chart version (default: $GAIE_VERSION)"
   echo "    -p/--project      GCP Project ID (required for extracting EPP/Prometheus metrics)"
+  echo "    -l/--capture-epp-logs Capture EPP logs during the run (default: false)"
   echo "    -h/--help         Show this help."
   exit 1
 }
@@ -63,6 +65,9 @@ while [[ $# -gt 0 ]]; do
     -p|--project)
       PROJECT="$2"
       shift
+      ;;
+    -l|--capture-epp-logs)
+      CAPTURE_EPP_LOGS="true"
       ;;
     -h|--help)
       show_usage
@@ -105,7 +110,7 @@ fi
 echo "=================================================================="
 
 # 1. Upgrade/Install EPP Helm Chart
-echo "[1/4] Upgrading/Installing EPP Standalone Helm release..."
+echo "[1/5] Upgrading/Installing EPP Standalone Helm release..."
 helm upgrade --install ${RELEASE_NAME} \
     oci://registry.k8s.io/gateway-api-inference-extension/charts/standalone \
     -f "$VALUES_FILE" \
@@ -113,14 +118,14 @@ helm upgrade --install ${RELEASE_NAME} \
     --version ${GAIE_VERSION}
 
 # 2. Restart Deployment to ensure config is loaded
-echo "[2/4] Force restarting EPP deployment to load new plugins..."
+echo "[2/5] Force restarting EPP deployment to load new plugins..."
 kubectl rollout restart "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE}
 kubectl rollout status "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE} --timeout=10m
 echo "      Waiting 15s for GKE service endpoints to stabilize..."
 sleep 15
 
 # 2.5 Wait for vLLM Backends to be fully ready (all replicas ready)
-echo "[2.5/4] Verifying backend model server capacity..."
+echo "[2.5/5] Verifying backend model server capacity..."
 VLLM_DEPLOYMENT=$(kubectl get deployment -n ${NAMESPACE} -l llm-d.ai/role=decode -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || echo "")
 
 if [ -n "$VLLM_DEPLOYMENT" ]; then
@@ -150,13 +155,18 @@ fi
 
 # 3. Run Workload
 OUTPUT_DIR="$WORKSPACE_ROOT/results/$NAMESPACE/$USECASE"
-echo "[3/4] Running workload and saving to: $OUTPUT_DIR"
+echo "[3/5] Running workload and saving to: $OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"
 
 # Export dynamic environment variables for envsubst
 export IP=$(kubectl get service ${RELEASE_NAME}-epp -n ${NAMESPACE} -o jsonpath='{.spec.clusterIP}')
 export NAMESPACE
 export BENCHMARK_PVC="${BENCHMARK_PVC:-}"
+if [ -z "${BENCHMARK_PVC}" ]; then
+  echo "⚠️  Warning: BENCHMARK_PVC is not set. The harness will use emptyDir (local node storage)."
+  echo "   If the GKE node is recreated or upgraded during the run, all results will be LOST."
+  echo "   For long-running benchmarks, it is highly recommended to use a PVC."
+fi
 
 MAX_ATTEMPTS=2
 ATTEMPT=1
@@ -175,12 +185,42 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
   echo "   Resolving config placeholders using envsubst..."
   envsubst < "$CONFIG_FILE" > "$TMP_CONFIG"
   
+  # Create the run folder early so we can save EPP logs to it
+  mkdir -p "$RUN_FOLDER"
+
+  # Find the EPP pod name to stream its logs (only if capturing logs)
+  EPP_POD=""
+  EPP_LOG_PID=""
+  if [ "$CAPTURE_EPP_LOGS" = "true" ]; then
+    # Matches any pod name containing '-epp-' and ending with standard deployment hashes
+    EPP_POD=$(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -E -- '-epp-[a-z0-9]+-[a-z0-9]+$' | head -n 1 || echo "")
+    
+    if [ -n "$EPP_POD" ]; then
+      echo "   🎬 Starting live EPP log stream from pod '$EPP_POD'..."
+      # Stream EPP logs in the background and redirect to the experiment folder
+      kubectl logs "$EPP_POD" -n "$NAMESPACE" -c epp -f > "$RUN_FOLDER/epp.log" 2>&1 &
+      EPP_LOG_PID=$!
+    else
+      echo "⚠️  Warning: Could not find EPP pod. EPP logs will NOT be captured for this run."
+    fi
+  else
+    echo "ℹ️  EPP log capture is disabled (use -l/--capture-epp-logs to enable)."
+  fi
+
   # Run workload with resolved config
   echo "   Launching workload harness..."
   set +e
   $RUN_HARNESS_SCRIPT -c "$TMP_CONFIG" -o "$OUTPUT_DIR"
   HARNESS_STATUS=$?
   set -e
+  
+  # Stop EPP log stream if it was started
+  if [ -n "$EPP_LOG_PID" ]; then
+    echo "   🛑 Stopping EPP log stream..."
+    kill "$EPP_LOG_PID" 2>/dev/null || true
+    wait "$EPP_LOG_PID" 2>/dev/null || true
+    echo "✅ EPP logs successfully saved to: $RUN_FOLDER/epp.log"
+  fi
   
   # Cleanup workload config
   rm -f "$TMP_CONFIG"
@@ -273,10 +313,27 @@ if [ -d "$RUN_FOLDER" ]; then
     echo "⚠️ Warning: GCP Project not specified. Skipping EPP metrics extraction (extract_epp.py)."
     echo "   (Client-side metrics were still extracted by extract_poisson.py)"
   fi
+  
+  # 4.5. Automatically Analyze EPP Logs (if captured)
+  if [ "$CAPTURE_EPP_LOGS" = "true" ] && [ -f "$RUN_FOLDER/epp.log" ]; then
+    echo "   Running analyze_epp_logs.py..."
+    python3 "$WORKSPACE_ROOT/scripts/analyze_epp_logs.py" "$RUN_FOLDER/epp.log" --output-dir "$RUN_FOLDER" > "$RUN_FOLDER/analyze_epp_logs.log" 2>&1
+    echo "✅ EPP routing analysis successfully saved to: $RUN_FOLDER/routing_analysis.txt"
+  fi
 else
   echo "❌ Error: Run folder does not exist: $RUN_FOLDER"
   exit 1
 fi
 
-echo "[4/4] Complete! Results are saved in local directory: $OUTPUT_DIR"
+# 5. Automatically Generate Timeseries Plots
+if [ -n "$PROJECT" ] && [ -d "$RUN_FOLDER" ]; then
+  echo "=================================================================="
+  echo "📈 GENERATING TIMESERIES PLOTS"
+  echo "=================================================================="
+  echo "   Running generate_all_timeseries.py..."
+  python3 "$WORKSPACE_ROOT/scripts/plotting/generate_all_timeseries.py" "$RUN_FOLDER" --project "$PROJECT" --namespace "$NAMESPACE"
+  echo "✅ Timeseries plots successfully generated!"
+fi
+
+echo "[5/5] Complete! Results are saved in local directory: $OUTPUT_DIR"
 

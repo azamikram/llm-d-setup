@@ -74,6 +74,7 @@ def main():
         ("vllm_pod_kv", "KV Cache Usage (%)", "vllm_pod_kv_cache_usage.png"),
         ("vllm_pod_cpu", "CPU Usage (mcores)", "vllm_pod_cpu_usage.png"),
         ("vllm_pod_memory", "Memory Usage (GiB)", "vllm_pod_memory.png"),
+        ("vllm_pod_preemptions", "Preemptions", "vllm_pod_preemptions.png"),
         ("epp_pod_queue", "Queue Size", "epp_pod_queue_size.png"),
         ("epp_pod_memory", "Memory Usage (GiB)", "epp_pod_memory.png")
     ]
@@ -111,8 +112,8 @@ def main():
         except subprocess.CalledProcessError as e:
             print(f"❌ Failed to generate overall plot for {name}: {e}", file=sys.stderr)
             
-    # 2. Plot Per-Pod Metrics
-    print("\n--- Generating Per-Pod Timeseries Plots ---")
+    # 2. Plot Per-Pod Metrics (Automatically split pods into stacked subplots)
+    print("\n--- Generating Per-Pod Timeseries Plots (Stacked Subplots) ---")
     for name, y_label, filename in per_pod_metrics:
         output_path = os.path.join(per_pod_dir, filename)
         print(f"📈 Plotting: {name} -> {output_path}")
@@ -123,7 +124,8 @@ def main():
             "--project", args.project,
             "--namespace", args.namespace,
             "--output", output_path,
-            "--metric", name
+            "--metric", name,
+            "--split-pods"  # Enable stacked subplots
         ]
         
         if y_label:

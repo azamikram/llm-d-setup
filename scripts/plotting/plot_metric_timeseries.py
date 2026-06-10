@@ -26,15 +26,23 @@ _gmp_token_cache = {"token": None}
 
 def get_gmp_token():
     if _gmp_token_cache["token"] is None:
+        # Try ADC first (avoids CBA/CAA issues on corp machines), fallback to personal token
+        token = None
         try:
-            _gmp_token_cache["token"] = subprocess.check_output(
-                ["gcloud", "auth", "print-access-token"],
+            token = subprocess.check_output(
+                ["gcloud", "auth", "application-default", "print-access-token"],
                 stderr=subprocess.DEVNULL,
             ).decode().strip()
         except Exception as e:
-            print(f"Warning: Could not get gcloud personal auth token: {e}", file=sys.stderr)
-            print("GMP metric queries will be skipped. Ensure you have run: gcloud auth login", file=sys.stderr)
-            _gmp_token_cache["token"] = ""
+            try:
+                token = subprocess.check_output(
+                    ["gcloud", "auth", "print-access-token"],
+                    stderr=subprocess.DEVNULL,
+                ).decode().strip()
+            except Exception as e2:
+                print(f"Warning: Could not get gcloud token (ADC or personal): {e2}", file=sys.stderr)
+                print("GMP metric queries will be skipped. Ensure you have run: gcloud auth login", file=sys.stderr)
+        _gmp_token_cache["token"] = token or ""
     return _gmp_token_cache["token"]
 
 def gmp_query_range(project, query, start, end, step="15s"):
@@ -154,22 +162,19 @@ def get_pod_mapping(project, namespace, start_time, end_time, results_dir):
         
     return mapping
 
-def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping=None):
+def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping=None, split_pods=False):
     if not series_list:
         print("No data to plot.")
         return
         
-    plt.figure(figsize=(12, 6))
-    ax = plt.gca()
-    # Blended transform: X is data coordinates, Y is axes coordinates (0 to 1)
-    trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
-    
     # Use start time of first series as reference
     if not series_list[0].get("values"):
         print("No values in first series.")
         return
     start_time = float(series_list[0]["values"][0][0])
     
+    # Pre-process series to get times and y_vals, and find max/last_time
+    processed_series = []
     max_val = 0.0
     last_time = 0.0
     
@@ -191,40 +196,119 @@ def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_labe
         times = [(float(v[0]) - start_time) / 60.0 for v in values] # in minutes
         y_vals = [float(v[1]) for v in values]
         
-        plt.plot(times, y_vals, label=label, linewidth=2)
         if y_vals:
             max_val = max(max_val, max(y_vals))
         if times:
             last_time = max(last_time, times[-1])
             
-    # Set Y-axis to start at 0 for non-negative metrics
-    if max_val >= 0:
-        plt.ylim(bottom=0)
-        
-    # Draw stage boundaries
-    if stage_timings:
-        stages = sorted(stage_timings.keys())
-        for stage in stages:
-            st = stage_timings[stage]
-            if "start" in st:
-                t_start = (st["start"] - start_time) / 60.0
-                if 0 <= t_start <= last_time:
-                    plt.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
-                    # Place text at y=0.95 (near top of axes box) regardless of Y-data scale
-                    plt.text(t_start + 0.05, 0.95, f"S{stage}", transform=trans, rotation=90, 
-                             verticalalignment='top', fontsize=8, color='gray')
-            if "end" in st:
-                t_end = (st["end"] - start_time) / 60.0
-                if 0 <= t_end <= last_time:
-                    plt.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
-                    
-    plt.xlabel("Time (minutes since run start)")
-    plt.ylabel(y_label)
-    plt.title(f"{metric_name} Over Time")
-    plt.grid(True, which="both", ls="-", alpha=0.2)
-    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        processed_series.append({
+            "label": label,
+            "times": times,
+            "y_vals": y_vals
+        })
+
+    if not processed_series:
+        print("No processed data to plot.")
+        return
+
+    # Determine if we should actually split into subplots
+    should_split = split_pods and len(processed_series) > 1
     
-    plt.tight_layout()
+    if should_split:
+        # Stacked subplots (Grafana style)
+        # Height scales dynamically with the number of pods (2.5 inches per pod)
+        fig, axes = plt.subplots(len(processed_series), 1, figsize=(12, 2.5 * len(processed_series)), sharex=True, sharey=True)
+        # Ensure axes is always list-like
+        if len(processed_series) == 1:
+            axes = [axes]
+    else:
+        # Single combined plot
+        plt.figure(figsize=(12, 6))
+        ax = plt.gca()
+        axes = [ax] * len(processed_series)
+
+    # Color cycle for distinct lines
+    colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
+    
+    for idx, s in enumerate(processed_series):
+        ax = axes[idx] if should_split else axes[0]
+        color = colors[idx % len(colors)]
+        
+        ax.plot(s["times"], s["y_vals"], label=s["label"], linewidth=2, color=color)
+        
+        if should_split:
+            # Subplot specific formatting
+            ax.grid(True, which="both", ls="-", alpha=0.2)
+            ax.set_ylabel(y_label, fontsize=9)
+            # Add bold pod name inside each panel
+            ax.text(0.01, 0.82, s["label"], transform=ax.transAxes, fontweight='bold', 
+                    fontsize=10, bbox=dict(facecolor='white', alpha=0.8, edgecolor='none'))
+            # Set Y limit to be uniform across all subplots for easy visual scale comparison
+            if max_val >= 0:
+                ax.set_ylim(bottom=0, top=max_val * 1.15 if max_val > 0 else 1.0)
+        else:
+            # Single plot accumulation
+            pass
+
+    # Global formatting
+    if should_split:
+        # Set X-label only on the bottom panel
+        axes[-1].set_xlabel("Time (minutes since run start)")
+        # Set main title
+        fig.suptitle(f"{metric_name} Over Time (Per-Pod Breakdown)", fontsize=13, fontweight='bold', y=0.98)
+        
+        # Draw stage boundaries on ALL subplots
+        if stage_timings:
+            stages = sorted(stage_timings.keys())
+            for ax in axes:
+                trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
+                for stage in stages:
+                    st = stage_timings[stage]
+                    if "start" in st:
+                        t_start = (st["start"] - start_time) / 60.0
+                        if 0 <= t_start <= last_time:
+                            ax.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
+                            # Only label stages on the top subplot to avoid clutter
+                            if ax == axes[0]:
+                                ax.text(t_start + 0.05, 0.95, f"S{stage}", transform=trans, rotation=90, 
+                                         verticalalignment='top', fontsize=8, color='gray')
+                    if "end" in st:
+                        t_end = (st["end"] - start_time) / 60.0
+                        if 0 <= t_end <= last_time:
+                            ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
+        
+        plt.tight_layout()
+        # Adjust layout to make room for suptitle
+        fig.subplots_adjust(top=0.93 - (0.01 * len(processed_series)))
+    else:
+        # Standard single plot formatting
+        ax = axes[0]
+        if max_val >= 0:
+            ax.set_ylim(bottom=0)
+            
+        trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
+        if stage_timings:
+            stages = sorted(stage_timings.keys())
+            for stage in stages:
+                st = stage_timings[stage]
+                if "start" in st:
+                    t_start = (st["start"] - start_time) / 60.0
+                    if 0 <= t_start <= last_time:
+                        ax.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
+                        ax.text(t_start + 0.05, 0.95, f"S{stage}", transform=trans, rotation=90, 
+                                 verticalalignment='top', fontsize=8, color='gray')
+                if "end" in st:
+                    t_end = (st["end"] - start_time) / 60.0
+                    if 0 <= t_end <= last_time:
+                        ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
+                        
+        ax.set_xlabel("Time (minutes since run start)")
+        ax.set_ylabel(y_label)
+        ax.set_title(f"{metric_name} Over Time")
+        ax.grid(True, which="both", ls="-", alpha=0.2)
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        plt.tight_layout()
+
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close()
     print(f"Saved timeseries plot to: {output_path}")
@@ -253,7 +337,7 @@ def main():
         choices=[
             "epp_kv", "epp_queue", "vllm_kv", "vllm_queue", "active_replicas", 
             "vllm_pod_waiting", "vllm_pod_running", "vllm_pod_kv", "vllm_pod_cpu", 
-            "vllm_pod_memory", "epp_pod_queue", "epp_pod_memory"
+            "vllm_pod_memory", "vllm_pod_preemptions", "epp_pod_queue", "epp_pod_memory"
         ],
         help="Preset metric to plot (default: epp_kv)"
     )
@@ -269,6 +353,11 @@ def main():
         "--output",
         "-o",
         help="Custom output file path. If specified, overrides the default path."
+    )
+    parser.add_argument(
+        "--split-pods",
+        action="store_true",
+        help="If true, plot per-pod metrics in vertically stacked subplots instead of a single overlapping plot."
     )
 
     args = parser.parse_args()
@@ -363,6 +452,10 @@ def main():
             query = f"sum(container_memory_working_set_bytes{{namespace=\"{args.namespace}\", container=\"modelserver\"}}) by (pod) / 1024 / 1024 / 1024"
             metric_name = "vLLM Pod Memory Usage"
             y_label = y_label or "Memory Usage (GiB)"
+        elif args.metric == "vllm_pod_preemptions":
+            query = f"vllm:num_preemptions_total{{namespace=\"{args.namespace}\"}}"
+            metric_name = "vLLM Pod Preemptions (Cumulative)"
+            y_label = y_label or "Preemptions"
         elif args.metric == "epp_pod_queue":
             query = f"inference_pool_per_pod_queue_size{{namespace=\"{args.namespace}\"}}"
             metric_name = "EPP Pod Queue Size"
@@ -393,7 +486,7 @@ def main():
             output_filename = "custom_metric_timeseries.png"
         output_path = os.path.join(results_dir, output_filename)
     
-    plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping)
+    plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping, args.split_pods)
 
 if __name__ == "__main__":
     main()

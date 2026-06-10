@@ -114,6 +114,11 @@ def main():
         action="store_true",
         help="Disable Short/Long request splits in CDF plots."
     )
+    parser.add_argument(
+        "--capture-epp-logs",
+        action="store_true",
+        help="Capture EPP logs during the run (default: false)."
+    )
 
     args = parser.parse_args()
 
@@ -156,6 +161,8 @@ def main():
     ]
     if args.project:
         cmd_a += ["-p", args.project]
+    if args.capture_epp_logs:
+        cmd_a += ["-l"]
 
     if args.dry_run:
         print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd_a)}")
@@ -182,6 +189,8 @@ def main():
     ]
     if args.project:
         cmd_b += ["-p", args.project]
+    if args.capture_epp_logs:
+        cmd_b += ["-l"]
 
     if args.dry_run:
         print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd_b)}")

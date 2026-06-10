@@ -27,13 +27,18 @@ results/
 
 ## 1. Single-Run Analysis
 
-These tools extract metrics from the raw harness JSON files and generate basic performance curves (Throughput/Latency vs Target QPS).
+These tools extract metrics from the raw harness JSON files and generate performance curves and latency distributions.
 
-### Extract Metrics & Plot Ladder
-Parses the per-stage JSON files in a run directory, generates `extracted_ladder_metrics.csv`, and creates basic throughput and latency plots.
+### Extract Metrics, Plot Ladder & CDFs
+Parses the per-stage JSON files in a run directory, generates `extracted_ladder_metrics.csv`, and automatically creates:
+1. **Throughput vs QPS**: `throughput_vs_qps.png` (1x3 grid showing Input, Output, and Total token rates).
+2. **Latency vs QPS**: `latency_vs_qps.png` (1x3 grid showing TTFT, TPOT, and E2E latencies).
+3. **Latency CDFs**: Automatically calls `plot_latency_cdf.py` to generate:
+   - `latency_cdfs.png` (Overall CDF excluding warmup).
+   - `latency_cdfs_short.png` / `latency_cdfs_long.png` (CDFs split by bimodal prompt length threshold).
+   - `stages/stage_*_cdfs.png` (Individual CDFs for each load stage).
 
 * **Script**: `scripts/metrics/extract_poisson.py`
-* **Output**: `throughput_vs_qps.png` (1x3 grid), `latency_vs_qps.png` (1x3 grid)
 * **Usage**:
   ```bash
   python3 scripts/metrics/extract_poisson.py results/score-ns/cost_aware_scorer/1780528788
@@ -160,4 +165,24 @@ Stitches timeseries metrics by shifting the timestamps of the second run to star
       -o results/score-ns/cost_aware_scorer/stitched_1780534049_1780597756 \
       --project bobzetian-gke-dev \
       --namespace score-ns
+  ```
+
+---
+
+## 5. Experiment Sweeps (e.g., Interval Sweeps)
+
+These tools aggregate and compare results across a sweep of different configurations (such as EPP's metric refresh interval).
+
+### Plot Sweep Results & CDFs
+Scans a sweep directory containing multiple `interval_*` subfolders, aggregates their metrics into a summary CSV, and generates comparative plots:
+1. **Sweep Summary**: `sweep_metrics.png` (TTFT, TPOT, E2E, and Throughput/Success vs Interval for a target stage).
+2. **QPS Scaling**: `qps_scaling_latency.png`, `qps_scaling_cpu.png`, and `qps_scaling_throughput.png` (Metrics vs Target QPS, with a curve for each interval).
+3. **Comparative CDFs**: `sweep_cdfs_stage_*.png` (Plots TTFT, TPOT, and E2E CDF curves for all intervals on the same figure, generated automatically for each active stage).
+
+* **Script**: `scripts/plotting/plot_sweep_results.py`
+* **Usage**:
+  ```bash
+  python3 scripts/plotting/plot_sweep_results.py \
+      --sweep-dir results/refresh-ns/sweeps/metric_refresh_1780697247 \
+      --output results/refresh-ns/sweeps/metric_refresh_1780697247/sweep_metrics.png
   ```

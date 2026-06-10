@@ -113,6 +113,11 @@ def main():
         action="store_true",
         help="Print the commands that would be run without executing them."
     )
+    parser.add_argument(
+        "--capture-epp-logs",
+        action="store_true",
+        help="Capture EPP logs during the run (default: false)."
+    )
     
     args = parser.parse_args()
     
@@ -168,6 +173,8 @@ def main():
         ]
         if args.project:
             cmd += ["-p", args.project]
+        if args.capture_epp_logs:
+            cmd += ["-l"]
             
         if args.dry_run:
             print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd)}")
