@@ -45,7 +45,7 @@ def get_gmp_token():
         _gmp_token_cache["token"] = token or ""
     return _gmp_token_cache["token"]
 
-def gmp_query_range(project, query, start, end, step="15s"):
+def gmp_query_range(project, query, start, end, step="5s"):
     token = get_gmp_token()
     if not token:
         return None
@@ -149,7 +149,9 @@ def get_pod_mapping(project, namespace, start_time, end_time, results_dir):
     sorted_pods = sorted(list(pods))
     mapping = {}
     for i, pod in enumerate(sorted_pods):
-        mapping[pod] = f"pod{i+1}"
+        # Use the last 5 characters of the pod name as the short label
+        short_name = pod[-5:] if len(pod) >= 5 else pod
+        mapping[pod] = short_name
         
     try:
         # Ensure directory exists (might not if we run this standalone before creating folders, but results_dir should exist)
@@ -162,7 +164,7 @@ def get_pod_mapping(project, namespace, start_time, end_time, results_dir):
         
     return mapping
 
-def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping=None, split_pods=False):
+def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping=None, split_pods=False, subtract_baseline=False):
     if not series_list:
         print("No data to plot.")
         return
@@ -194,8 +196,14 @@ def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_labe
         if not values:
             continue
         times = [(float(v[0]) - start_time) / 60.0 for v in values] # in minutes
-        y_vals = [float(v[1]) for v in values]
+        raw_y_vals = [float(v[1]) for v in values]
         
+        if subtract_baseline and raw_y_vals:
+            baseline = raw_y_vals[0]
+            y_vals = [y - baseline for y in raw_y_vals]
+        else:
+            y_vals = raw_y_vals
+            
         if y_vals:
             max_val = max(max_val, max(y_vals))
         if times:
@@ -359,6 +367,11 @@ def main():
         action="store_true",
         help="If true, plot per-pod metrics in vertically stacked subplots instead of a single overlapping plot."
     )
+    parser.add_argument(
+        "--step",
+        default="5s",
+        help="Query step size / granularity (e.g., 5s, 15s, 1m). Default: 5s"
+    )
 
     args = parser.parse_args()
     
@@ -454,7 +467,7 @@ def main():
             y_label = y_label or "Memory Usage (GiB)"
         elif args.metric == "vllm_pod_preemptions":
             query = f"vllm:num_preemptions_total{{namespace=\"{args.namespace}\"}}"
-            metric_name = "vLLM Pod Preemptions (Cumulative)"
+            metric_name = "vLLM Pod Preemptions"
             y_label = y_label or "Preemptions"
         elif args.metric == "epp_pod_queue":
             query = f"inference_pool_per_pod_queue_size{{namespace=\"{args.namespace}\"}}"
@@ -466,7 +479,7 @@ def main():
             y_label = y_label or "Memory Usage (GiB)"
 
     print(f"Querying GMP with: {query}")
-    series_list = gmp_query_range(args.project, query, start_time, end_time, step="15s")
+    series_list = gmp_query_range(args.project, query, start_time, end_time, step=args.step)
     
     if not series_list:
         print("❌ Error: No metric data returned from GMP. Check your project ID, namespace, and if the metric exists for the time range.")
@@ -486,7 +499,10 @@ def main():
             output_filename = "custom_metric_timeseries.png"
         output_path = os.path.join(results_dir, output_filename)
     
-    plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping, args.split_pods)
+    # Determine if we should subtract baseline (for cumulative counters)
+    subtract_baseline = (args.metric == "vllm_pod_preemptions")
+    
+    plot_timeseries(series_list, stage_timings, output_path, metric_name, y_label, pod_mapping, args.split_pods, subtract_baseline)
 
 if __name__ == "__main__":
     main()

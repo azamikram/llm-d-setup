@@ -24,10 +24,14 @@ def read_csv(path):
     return data
 
 def merge_metrics(ladder_data, epp_data):
+    # Check if there are any stages > 0
+    has_post_warmup = any(int(row.get("Stage", -1)) > 0 for row in ladder_data)
+    
     merged = {}
     for row in ladder_data:
         stage = int(row.get("Stage", -1))
-        if stage > 0: # Skip warmup
+        # If there are post-warmup stages, skip stage 0. Otherwise, keep it!
+        if stage > 0 or (stage == 0 and not has_post_warmup):
             merged[stage] = row
 
     for row in epp_data:

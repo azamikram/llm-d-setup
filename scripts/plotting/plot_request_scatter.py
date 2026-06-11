@@ -31,14 +31,20 @@ def parse_requests_json(json_path, exclude_warmup=True):
         return [], []
         
     results_dir = os.path.dirname(json_path)
-    stage_0_duration = get_stage_0_duration(results_dir)
     
     # Establish monotonic start time of the entire benchmark
     valid_starts = [r["start_time"] for r in requests if r.get("start_time") is not None]
     if not valid_starts:
         return [], []
     first_request_start = min(valid_starts)
-    warmup_cutoff = first_request_start + stage_0_duration
+    
+    # Only exclude warmup if Stage 1 exists (meaning Stage 0 was indeed just a warmup)
+    stage_1_path = os.path.join(results_dir, "stage_1_lifecycle_metrics.json")
+    if exclude_warmup and os.path.exists(stage_1_path):
+        stage_0_duration = get_stage_0_duration(results_dir)
+        warmup_cutoff = first_request_start + stage_0_duration
+    else:
+        warmup_cutoff = 0.0
     
     total_tokens = []
     total_times = []
