@@ -96,8 +96,11 @@ def main():
             continue
             
         data = read_csv(csv_path)
-        # Filter out warmup (Stage 0) and sort by Target QPS
-        stages = [r for r in data if int(r.get("Stage", -1)) > 0]
+        # Check if there are any stages > 0
+        has_post_warmup = any(int(r.get("Stage", -1)) > 0 for r in data)
+        
+        # Filter out warmup (Stage 0) only if post-warmup stages exist
+        stages = [r for r in data if int(r.get("Stage", -1)) > 0 or (int(r.get("Stage", -1)) == 0 and not has_post_warmup)]
         stages.sort(key=lambda x: x.get("Target QPS", 0.0))
         
         if stages:

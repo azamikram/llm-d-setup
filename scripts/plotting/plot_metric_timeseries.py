@@ -195,7 +195,7 @@ def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_labe
         values = series.get("values", [])
         if not values:
             continue
-        times = [(float(v[0]) - start_time) / 60.0 for v in values] # in minutes
+        times = [float(v[0]) - start_time for v in values] # in seconds
         raw_y_vals = [float(v[1]) for v in values]
         
         if subtract_baseline and raw_y_vals:
@@ -261,7 +261,7 @@ def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_labe
     # Global formatting
     if should_split:
         # Set X-label only on the bottom panel
-        axes[-1].set_xlabel("Time (minutes since run start)")
+        axes[-1].set_xlabel("Time (seconds since run start)")
         # Set main title
         fig.suptitle(f"{metric_name} Over Time (Per-Pod Breakdown)", fontsize=13, fontweight='bold', y=0.98)
         
@@ -273,15 +273,15 @@ def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_labe
                 for stage in stages:
                     st = stage_timings[stage]
                     if "start" in st:
-                        t_start = (st["start"] - start_time) / 60.0
+                        t_start = st["start"] - start_time
                         if 0 <= t_start <= last_time:
                             ax.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
                             # Only label stages on the top subplot to avoid clutter
                             if ax == axes[0]:
-                                ax.text(t_start + 0.05, 0.95, f"S{stage}", transform=trans, rotation=90, 
+                                ax.text(t_start + 2.0, 0.95, f"S{stage}", transform=trans, rotation=90, 
                                          verticalalignment='top', fontsize=8, color='gray')
                     if "end" in st:
-                        t_end = (st["end"] - start_time) / 60.0
+                        t_end = st["end"] - start_time
                         if 0 <= t_end <= last_time:
                             ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
         
@@ -300,17 +300,17 @@ def plot_timeseries(series_list, stage_timings, output_path, metric_name, y_labe
             for stage in stages:
                 st = stage_timings[stage]
                 if "start" in st:
-                    t_start = (st["start"] - start_time) / 60.0
+                    t_start = st["start"] - start_time
                     if 0 <= t_start <= last_time:
                         ax.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
-                        ax.text(t_start + 0.05, 0.95, f"S{stage}", transform=trans, rotation=90, 
+                        ax.text(t_start + 2.0, 0.95, f"S{stage}", transform=trans, rotation=90, 
                                  verticalalignment='top', fontsize=8, color='gray')
                 if "end" in st:
-                    t_end = (st["end"] - start_time) / 60.0
+                    t_end = st["end"] - start_time
                     if 0 <= t_end <= last_time:
                         ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
                         
-        ax.set_xlabel("Time (minutes since run start)")
+        ax.set_xlabel("Time (seconds since run start)")
         ax.set_ylabel(y_label)
         ax.set_title(f"{metric_name} Over Time")
         ax.grid(True, which="both", ls="-", alpha=0.2)

@@ -224,15 +224,18 @@ def main():
         epp_stages = parse_epp_csv(epp_csv_path)
         
         # Merge on Stage
+        has_post_warmup = any(int(s["Stage"]) > 0 for s in ladder_stages)
+        
         merged_stages = {}
         for s in ladder_stages:
-            stage_num = s["Stage"]
-            if stage_num > 0: # Skip warmup
+            stage_num = int(s["Stage"])
+            # If there are post-warmup stages, skip stage 0. Otherwise, keep it!
+            if stage_num > 0 or (stage_num == 0 and not has_post_warmup):
                 s["Interval (ms)"] = interval
                 merged_stages[stage_num] = s
                 
         for s in epp_stages:
-            stage_num = s["Stage"]
+            stage_num = int(s["Stage"])
             if stage_num in merged_stages:
                 merged_stages[stage_num].update({
                     "EPP CPU (mcores)": s.get("EPP CPU (mcores)", 0.0),
@@ -250,8 +253,17 @@ def main():
                 })
             all_data.append(s_data)
             
-    # Filter for the summary stage
-    sweep_data = [row for row in all_data if row["Stage"] == args.stage]
+    # Filter for the summary stage (with dynamic fallback to Stage 0 if needed)
+    stages_in_data = set(row["Stage"] for row in all_data)
+    target_stage = args.stage
+    if target_stage not in stages_in_data:
+        if len(stages_in_data) == 1 and 0 in stages_in_data:
+            print(f"ℹ️ Target stage {target_stage} not found, but only Stage 0 (warmup) exists. Falling back to Stage 0.")
+            target_stage = 0
+        else:
+            print(f"Warning: Target stage {target_stage} not found in data. Available stages: {stages_in_data}")
+            
+    sweep_data = [row for row in all_data if row["Stage"] == target_stage]
             
     if not sweep_data:
         print("Error: No metrics could be extracted from sweep directory.", file=sys.stderr)

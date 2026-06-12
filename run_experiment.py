@@ -149,6 +149,11 @@ def main():
     run_env = os.environ.copy()
     run_env["EXPERIMENT_ID"] = experiment_id
 
+    # Define the new directory structure: all results inside the comparison directory named after the experiment ID
+    comp_root = os.path.join(setup_dir, "results", args.namespace, "comparisons", experiment_id)
+    path_a = os.path.join(comp_root, args.usecase_a)
+    path_b = os.path.join(comp_root, args.usecase_b)
+
     # 1. Run Experiment A
     print(f"\n▶️ Running Usecase A ({args.usecase_a})...")
     cmd_a = [
@@ -157,7 +162,8 @@ def main():
         "-c", workload_config,
         "-n", args.namespace,
         "-r", args.release,
-        "-v", args.version
+        "-v", args.version,
+        "-o", path_a
     ]
     if args.project:
         cmd_a += ["-p", args.project]
@@ -169,6 +175,15 @@ def main():
     else:
         try:
             subprocess.run(cmd_a, cwd=setup_dir, check=True, env=run_env)
+            
+            # Run scorer plotting script on the resultant directory
+            print(f"\n📊 Generating EPP scorer timeseries plots and stats for Usecase A...")
+            plot_cmd_a = ["python3", "plot_scorers_split.py", path_a]
+            try:
+                subprocess.run(plot_cmd_a, cwd=setup_dir, check=True)
+            except subprocess.CalledProcessError as e:
+                print(f"⚠️ Warning: Failed to generate scorer plots for Usecase A: {e}", file=sys.stderr)
+                
         except subprocess.CalledProcessError as e:
             print(f"❌ Error: Experiment A ({args.usecase_a}) failed: {e}", file=sys.stderr)
             sys.exit(1)
@@ -185,7 +200,8 @@ def main():
         "-c", workload_config,
         "-n", args.namespace,
         "-r", args.release,
-        "-v", args.version
+        "-v", args.version,
+        "-o", path_b
     ]
     if args.project:
         cmd_b += ["-p", args.project]
@@ -197,6 +213,15 @@ def main():
     else:
         try:
             subprocess.run(cmd_b, cwd=setup_dir, check=True, env=run_env)
+            
+            # Run scorer plotting script on the resultant directory
+            print(f"\n📊 Generating EPP scorer timeseries plots and stats for Usecase B...")
+            plot_cmd_b = ["python3", "plot_scorers_split.py", path_b]
+            try:
+                subprocess.run(plot_cmd_b, cwd=setup_dir, check=True)
+            except subprocess.CalledProcessError as e:
+                print(f"⚠️ Warning: Failed to generate scorer plots for Usecase B: {e}", file=sys.stderr)
+                
         except subprocess.CalledProcessError as e:
             print(f"❌ Error: Experiment B ({args.usecase_b}) failed: {e}", file=sys.stderr)
             sys.exit(1)
@@ -206,9 +231,7 @@ def main():
         print("\n📊 [DRY-RUN] Would find latest run directories and execute comparison pipeline.")
         return
 
-    path_a = os.path.join(setup_dir, "results", args.namespace, args.usecase_a, experiment_id)
-    path_b = os.path.join(setup_dir, "results", args.namespace, args.usecase_b, experiment_id)
-
+    # Check that paths exist
     if not path_a or not os.path.exists(path_a):
          print(f"❌ Error: Could not find the run directory: {path_a}", file=sys.stderr)
          sys.exit(1)
@@ -243,11 +266,6 @@ def main():
             print(f"⚠️ Warning: Failed to generate time-series plots for Usecase B: {e}", file=sys.stderr)
 
     # 4. Run Comparison
-    ts_a = extract_timestamp(path_a)
-    ts_b = extract_timestamp(path_b)
-    comparison_name = f"{label_a}_{ts_a}_vs_{label_b}_{ts_b}"
-    comp_root = os.path.join(setup_dir, "results", args.namespace, "comparisons", comparison_name)
-    
     print("\n📊 Running comparison pipeline...")
     compare_cmd = [
         "/usr/bin/env", "bash", "scripts/compare_runs.sh",
