@@ -75,8 +75,19 @@ def main():
         help="Name of the second EPP usecase configuration (default: cost_aware_scorer)"
     )
     parser.add_argument(
-        "--config",
+        "-w", "--workload-config",
+        dest="workload_config",
         help="Path to the workload config file (default: configs/workloads/bimodal.yaml)"
+    )
+    # Deprecated alias for backward compatibility
+    parser.add_argument(
+        "-c", "--config",
+        dest="workload_config",
+        help=argparse.SUPPRESS
+    )
+    parser.add_argument(
+        "-b", "--base-config",
+        help="Optional name or path of the base EPP config to merge with"
     )
     parser.add_argument(
         "--namespace",
@@ -123,7 +134,7 @@ def main():
     args = parser.parse_args()
 
     # Resolve workload config default
-    workload_config = args.config
+    workload_config = args.workload_config
     if not workload_config:
         workload_config = os.path.join(setup_dir, "configs", "workloads", "bimodal.yaml")
 
@@ -159,12 +170,14 @@ def main():
     cmd_a = [
         "/usr/bin/env", "bash", "scripts/run_usecase.sh",
         "-u", args.usecase_a,
-        "-c", workload_config,
+        "-w", workload_config,
         "-n", args.namespace,
         "-r", args.release,
         "-v", args.version,
         "-o", path_a
     ]
+    if args.base_config:
+        cmd_a += ["-b", args.base_config]
     if args.project:
         cmd_a += ["-p", args.project]
     if args.capture_epp_logs:
@@ -197,12 +210,14 @@ def main():
     cmd_b = [
         "/usr/bin/env", "bash", "scripts/run_usecase.sh",
         "-u", args.usecase_b,
-        "-c", workload_config,
+        "-w", workload_config,
         "-n", args.namespace,
         "-r", args.release,
         "-v", args.version,
         "-o", path_b
     ]
+    if args.base_config:
+        cmd_b += ["-b", args.base_config]
     if args.project:
         cmd_b += ["-p", args.project]
     if args.capture_epp_logs:

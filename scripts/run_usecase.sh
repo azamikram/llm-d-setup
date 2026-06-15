@@ -25,19 +25,25 @@ function show_usage {
   echo "Usage: $0 -u <usecase-name> [options]"
   echo "  Runs EPP with a specific config and sends a workload to it."
   echo "  Options:"
-  echo "    -u/--usecase      Name of the usecase (expects configs/epp/values-<usecase>.yaml)"
-  echo "    -c/--config       Path to the workload config file (default: $WORKLOAD_CONFIG)"
-  echo "    -n/--namespace    Kubernetes namespace (default: $NAMESPACE)"
-  echo "    -r/--release      Helm release name (default: $RELEASE_NAME)"
-  echo "    -v/--version      GAIE Helm chart version (default: $GAIE_VERSION)"
-  echo "    -p/--project      GCP Project ID (required for extracting EPP/Prometheus metrics)"
+  echo "    -u/--usecase          Name of the usecase (expects configs/epp/values-<usecase>.yaml)"
+  echo "    -b/--base-config      Optional name or path of the base EPP config to merge with"
+  echo "    -w/--workload-config  Path to the workload config file (default: $WORKLOAD_CONFIG)"
+  echo "    -n/--namespace        Kubernetes namespace (default: $NAMESPACE)"
+  echo "    -r/--release          Helm release name (default: $RELEASE_NAME)"
+  echo "    -v/--version          GAIE Helm chart version (default: $GAIE_VERSION)"
+  echo "    -p/--project          GCP Project ID (required for extracting EPP/Prometheus metrics)"
   echo "    -l/--capture-epp-logs Capture EPP logs during the run (default: false)"
-  echo "    -h/--help         Show this help."
+  echo "    -o/--output-dir       Custom exact output directory for results (overrides default structure)"
+  echo "    --skip-deploy         Skip EPP deployment and restart (assume already deployed)"
+  echo "    -h/--help             Show this help."
   exit 1
 }
 
 USECASE=""
+BASE_CONFIG=""
 CONFIG_FILE=""
+SKIP_DEPLOY="false"
+CUSTOM_OUTPUT_DIR=""
 
 while [[ $# -gt 0 ]]; do
   key="$1"
@@ -46,7 +52,11 @@ while [[ $# -gt 0 ]]; do
       USECASE="$2"
       shift
       ;;
-    -c|--config)
+    -b|--base-config)
+      BASE_CONFIG="$2"
+      shift
+      ;;
+    -w|--workload-config|-c|--config)
       CONFIG_FILE="$2"
       shift
       ;;
@@ -69,6 +79,13 @@ while [[ $# -gt 0 ]]; do
     -l|--capture-epp-logs)
       CAPTURE_EPP_LOGS="true"
       ;;
+    -o|--output-dir)
+      CUSTOM_OUTPUT_DIR="$2"
+      shift
+      ;;
+    --skip-deploy)
+      SKIP_DEPLOY="true"
+      ;;
     -h|--help)
       show_usage
       ;;
@@ -90,39 +107,72 @@ if [ -z "$CONFIG_FILE" ]; then
   CONFIG_FILE="$WORKLOAD_CONFIG"
 fi
 
+# Resolve EPP Usecase values file
 VALUES_FILE="$WORKSPACE_ROOT/configs/epp/values-${USECASE}.yaml"
-
 if [ ! -f "$VALUES_FILE" ]; then
   echo "Error: Config values file not found at: $VALUES_FILE"
   exit 1
 fi
 
+# Resolve EPP Base values file (optional)
+BASE_VALUES_FILE=""
+if [ -n "$BASE_CONFIG" ]; then
+  if [[ "$BASE_CONFIG" == *".yaml"* ]] || [[ "$BASE_CONFIG" == *"/"* ]]; then
+    BASE_VALUES_FILE="$BASE_CONFIG"
+  else
+    BASE_VALUES_FILE="$WORKSPACE_ROOT/configs/epp/values-${BASE_CONFIG}.yaml"
+  fi
+  
+  if [ ! -f "$BASE_VALUES_FILE" ]; then
+    echo "Error: Base config values file not found at: $BASE_VALUES_FILE"
+    exit 1
+  fi
+fi
+
 echo "=================================================================="
 echo "🚀 USE CASE: $USECASE"
-echo "   Using EPP values: $VALUES_FILE"
+if [ -n "$BASE_VALUES_FILE" ]; then
+  echo "   Using EPP base values: $BASE_VALUES_FILE"
+fi
+echo "   Using EPP values:      $VALUES_FILE"
 echo "   Using Workload config: $CONFIG_FILE"
-echo "   Namespace: $NAMESPACE"
-echo "   Release Name: $RELEASE_NAME"
-echo "   GAIE Version: $GAIE_VERSION"
+echo "   Namespace:             $NAMESPACE"
+echo "   Release Name:          $RELEASE_NAME"
+echo "   GAIE Version:          $GAIE_VERSION"
 if [ -n "$PROJECT" ]; then
-  echo "   GCP Project: $PROJECT"
+  echo "   GCP Project:           $PROJECT"
 fi
 echo "=================================================================="
 
-# 1. Upgrade/Install EPP Helm Chart
-echo "[1/5] Upgrading/Installing EPP Standalone Helm release..."
-helm upgrade --install ${RELEASE_NAME} \
-    oci://registry.k8s.io/gateway-api-inference-extension/charts/standalone \
-    -f "$VALUES_FILE" \
-    -n ${NAMESPACE} \
-    --version ${GAIE_VERSION}
+# 1. Upgrade/Install EPP Helm Chart and Restart
+if [ "$SKIP_DEPLOY" = "false" ]; then
+  HELM_ARGS=(
+    upgrade --install "${RELEASE_NAME}"
+    oci://registry.k8s.io/gateway-api-inference-extension/charts/standalone
+  )
+  
+  if [ -n "$BASE_VALUES_FILE" ]; then
+    HELM_ARGS+=("-f" "$BASE_VALUES_FILE")
+  fi
+  
+  HELM_ARGS+=(
+    "-f" "$VALUES_FILE"
+    "-n" "${NAMESPACE}"
+    "--version" "${GAIE_VERSION}"
+  )
 
-# 2. Restart Deployment to ensure config is loaded
-echo "[2/5] Force restarting EPP deployment to load new plugins..."
-kubectl rollout restart "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE}
-kubectl rollout status "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE} --timeout=10m
-echo "      Waiting 15s for GKE service endpoints to stabilize..."
-sleep 15
+  echo "[1/5] Upgrading/Installing EPP Standalone Helm release..."
+  helm "${HELM_ARGS[@]}"
+
+  # 2. Restart Deployment to ensure config is loaded
+  echo "[2/5] Force restarting EPP deployment to load new plugins..."
+  kubectl rollout restart "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE}
+  kubectl rollout status "deployment/${RELEASE_NAME}-epp" -n ${NAMESPACE} --timeout=10m
+  echo "      Waiting 15s for GKE service endpoints to stabilize..."
+  sleep 15
+else
+  echo "[1/5] & [2/5] Skipped EPP deployment (using existing deployment)"
+fi
 
 # 2.5 Wait for vLLM Backends to be fully ready (all replicas ready)
 echo "[2.5/5] Verifying backend model server capacity..."
@@ -154,8 +204,13 @@ else
 fi
 
 # 3. Run Workload
-OUTPUT_DIR="$WORKSPACE_ROOT/results/$NAMESPACE/$USECASE"
-echo "[3/5] Running workload and saving to: $OUTPUT_DIR"
+if [ -n "$CUSTOM_OUTPUT_DIR" ]; then
+  OUTPUT_DIR="$CUSTOM_OUTPUT_DIR"
+  echo "[3/5] Running workload and saving to custom output dir: $OUTPUT_DIR"
+else
+  OUTPUT_DIR="$WORKSPACE_ROOT/results/$NAMESPACE/$USECASE"
+  echo "[3/5] Running workload and saving to: $OUTPUT_DIR"
+fi
 mkdir -p "$OUTPUT_DIR"
 
 # Export dynamic environment variables for envsubst
@@ -178,7 +233,11 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
   fi
 
   export EXPERIMENT_ID="${EXPERIMENT_ID:-$(date +%s)}"
-  RUN_FOLDER="${OUTPUT_DIR}/${EXPERIMENT_ID}"
+  if [ -n "$CUSTOM_OUTPUT_DIR" ]; then
+    RUN_FOLDER="$CUSTOM_OUTPUT_DIR"
+  else
+    RUN_FOLDER="${OUTPUT_DIR}/${EXPERIMENT_ID}"
+  fi
   
   # Resolve environment variables in config file using envsubst
   TMP_CONFIG=$(mktemp -t workload-config-XXXXXXXX.yaml)
@@ -234,13 +293,42 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
   # This keeps the results folder flat (results/<usecase>/<experiment_id>/stage_0_...)
   # Wait a bit for files to be written and synced in PVC if needed
   sleep 5
-  find "${RUN_FOLDER}" -mindepth 1 -maxdepth 1 -type d -name "inference-perf_*" | while read -r NESTED_FOLDER; do
+  # Reorganize files: Move them to RUN_FOLDER and flatten the structure
+  # The files could be in RUN_FOLDER/EXPERIMENT_ID/inference-perf_* (if CUSTOM_OUTPUT_DIR was used)
+  # or in RUN_FOLDER/inference-perf_* (default case)
+  TARGET_SEARCH_DIR="${RUN_FOLDER}"
+  USING_CUSTOM_DIR="false"
+  
+  if [ -n "$CUSTOM_OUTPUT_DIR" ] && [ -d "${RUN_FOLDER}/${EXPERIMENT_ID}" ]; then
+    TARGET_SEARCH_DIR="${RUN_FOLDER}/${EXPERIMENT_ID}"
+    USING_CUSTOM_DIR="true"
+  fi
+  
+  echo "ℹ️ Searching for results in: $TARGET_SEARCH_DIR"
+  find "${TARGET_SEARCH_DIR}" -mindepth 1 -maxdepth 1 -type d -name "inference-perf_*" | while read -r NESTED_FOLDER; do
     if [ -n "$NESTED_FOLDER" ]; then
-      echo "ℹ️ Reorganizing results: Moving files from $NESTED_FOLDER up to parent..."
+      echo "ℹ️ Reorganizing results: Moving files from $NESTED_FOLDER up to $RUN_FOLDER..."
       find "$NESTED_FOLDER" -mindepth 1 -maxdepth 1 -exec mv -t "${RUN_FOLDER}/" {} +
       rmdir "$NESTED_FOLDER"
     fi
   done
+  
+  # Clean up the extra timestamp directory if we used a custom output dir
+  if [ "$USING_CUSTOM_DIR" = "true" ]; then
+    rmdir "${TARGET_SEARCH_DIR}" 2>/dev/null || true
+  fi
+
+  # Copy the configs used to the run folder for reproducibility
+  if [ -d "$RUN_FOLDER" ]; then
+    if [ -f "$CONFIG_FILE" ]; then
+      echo "ℹ️ Copying workload config to results as workload-conf.yaml"
+      cp "$CONFIG_FILE" "$RUN_FOLDER/workload-conf.yaml"
+    fi
+    if [ -f "$VALUES_FILE" ]; then
+      echo "ℹ️ Copying EPP config to results as epp-conf.yaml"
+      cp "$VALUES_FILE" "$RUN_FOLDER/epp-conf.yaml"
+    fi
+  fi
   
   # Run validation
   if [ -n "$PROJECT" ] && [ -d "$RUN_FOLDER" ]; then
