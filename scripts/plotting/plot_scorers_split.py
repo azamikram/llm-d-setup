@@ -7,6 +7,9 @@ import os
 import sys
 import json
 import numpy as np
+import yaml
+import datetime
+import calendar
 
 if len(sys.argv) < 2:
     print("Usage: python3 plot_scorers_split.py <run_directory>")
@@ -20,13 +23,113 @@ if not os.path.exists(epp_file) or not os.path.exists(client_file):
     print(f"Error: Required files not found in {run_dir}")
     sys.exit(1)
 
-# Hardcoded weights for final score reconstruction
-WEIGHTS = {
+# Default weights (fallback)
+DEFAULT_WEIGHTS = {
     "queue-scorer": 2.0,
     "kv-cache-utilization-scorer": 2.0,
     "prefix-cache-scorer": 3.0,
     "no-hit-lru-scorer": 2.0
 }
+
+# ==============================================================================
+# Helper Functions
+# ==============================================================================
+def load_weights_from_epp_config(run_directory):
+    epp_conf_path = os.path.join(run_directory, "epp-conf.yaml")
+    if not os.path.exists(epp_conf_path):
+        print(f"Warning: epp-conf.yaml not found at {epp_conf_path}. Using default weights.")
+        return DEFAULT_WEIGHTS
+        
+    try:
+        with open(epp_conf_path, 'r') as f:
+            epp_conf = yaml.safe_load(f)
+        
+        inf_ext = epp_conf.get("inferenceExtension", {})
+        custom_config = inf_ext.get("pluginsCustomConfig", {})
+        if not custom_config:
+            print("Warning: pluginsCustomConfig not found in epp-conf.yaml. Using default weights.")
+            return DEFAULT_WEIGHTS
+            
+        # Get the first config file (typically optimized-baseline-plugins.yaml)
+        config_filename = list(custom_config.keys())[0]
+        config_str = custom_config[config_filename]
+        
+        # Parse the nested YAML string
+        picker_config = yaml.safe_load(config_str)
+        
+        profiles = picker_config.get("schedulingProfiles", [])
+        if not profiles:
+            print("Warning: No schedulingProfiles found in EPP plugin config. Using default weights.")
+            return DEFAULT_WEIGHTS
+            
+        profile = profiles[0]
+        plugins = profile.get("plugins", [])
+        
+        weights = {}
+        for p in plugins:
+            ref = p.get("pluginRef")
+            weight = p.get("weight")
+            if ref and weight is not None:
+                weights[ref] = float(weight)
+                
+        if weights:
+            print(f"Loaded weights from EPP config: {weights}")
+            return weights
+        else:
+            print("Warning: No weights could be parsed from EPP config. Using default weights.")
+            return DEFAULT_WEIGHTS
+            
+    except Exception as e:
+        print(f"Warning: Failed to parse EPP config: {e}. Using default weights.")
+        return DEFAULT_WEIGHTS
+
+def parse_log_for_timings(results_dir):
+    stage_timings = {}
+    start_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run started')
+    end_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run completed')
+    
+    # Try harness.log first, then stdout.log
+    log_files = ["harness.log", "stdout.log"]
+    log_path = None
+    for f in log_files:
+        path = os.path.join(results_dir, f)
+        if os.path.exists(path):
+            log_path = path
+            break
+            
+    if not log_path:
+        return None
+        
+    try:
+        with open(log_path, 'r') as file:
+            for line in file:
+                start_match = start_pattern.search(line)
+                if start_match:
+                    dt_str, stage_str = start_match.groups()
+                    dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
+                    epoch = calendar.timegm(dt.utctimetuple())
+                    stage_num = int(stage_str)
+                    if stage_num not in stage_timings:
+                        stage_timings[stage_num] = {}
+                    stage_timings[stage_num]["start"] = epoch
+                    
+                end_match = end_pattern.search(line)
+                if end_match:
+                    dt_str, stage_str = end_match.groups()
+                    dt = datetime.datetime.strptime(dt_str, "%Y-%m-%d %H:%M:%S")
+                    epoch = calendar.timegm(dt.utctimetuple())
+                    stage_num = int(stage_str)
+                    if stage_num not in stage_timings:
+                        stage_timings[stage_num] = {}
+                    stage_timings[stage_num]["end"] = epoch
+    except Exception as e:
+        print(f"Warning: Failed to parse log for timings: {e}", file=sys.stderr)
+        return None
+                
+    return stage_timings
+
+# Load weights dynamically
+WEIGHTS = load_weights_from_epp_config(run_dir)
 
 def calculate_final_score(plugins):
     score = 0.0
@@ -83,20 +186,17 @@ with open(epp_file, 'r') as f:
                     
         # Parse Final Combined Score (indicates end of a pod section)
         elif line.startswith("Final Combined Score:") and current_req_id is not None and current_pod_hash is not None:
-            # Reconstruct final score
             plugins = current_request_plugins.get(current_pod_hash, {})
             if plugins:
                 final_score = calculate_final_score(plugins)
-                # Store the parsed state for this pod in this request
                 current_request_plugins[current_pod_hash]["_final_score"] = final_score
                 
         # EPP Decision (ends the request section)
         elif line.startswith("EPP Decision:") and current_req_id is not None:
-            # Save the complete request data
             epp_reqs.append({
                 "ts": current_ts,
                 "id": current_req_id,
-                "pods": dict(current_request_plugins) # Copy the parsed pod scores
+                "pods": dict(current_request_plugins)
             })
             current_req_id = None
             current_ts = None
@@ -113,7 +213,6 @@ print("Parsing client metrics...")
 with open(client_file, 'r') as f:
     client_data = json.load(f)
 
-# clean_id -> client request metrics
 client_map = {}
 for r in client_data:
     vllm_id = r.get("vllm_request_id")
@@ -145,7 +244,26 @@ if unmatched_count > 0:
     print(f"⚠️ Warning: {unmatched_count} EPP routing decisions could not be matched to client metrics.")
 
 # ==============================================================================
-# 4. Split into Short and Long
+# 4. Determine Start Time for Time Alignment (Relative to Benchmark Start)
+# ==============================================================================
+stage_timings = parse_log_for_timings(run_dir)
+start_time = None
+if stage_timings:
+    starts = [st["start"] for st in stage_timings.values() if "start" in st]
+    if starts:
+        start_time = min(starts)
+        print(f"Detected benchmark start time from log: {start_time} ({datetime.datetime.fromtimestamp(start_time)})")
+        
+if start_time is None:
+    if matched_reqs:
+        start_time = min(r["ts"] for r in matched_reqs)
+        print(f"Warning: Could not find stage timings in log. Falling back to first EPP request timestamp: {start_time}")
+    else:
+        start_time = 0
+        print("Warning: No requests found. Using 0 as start time.")
+
+# ==============================================================================
+# 5. Split into Short and Long
 # ==============================================================================
 short_reqs = [r for r in matched_reqs if r["prompt_tokens"] < 500]
 long_reqs = [r for r in matched_reqs if r["prompt_tokens"] >= 500]
@@ -153,7 +271,7 @@ long_reqs = [r for r in matched_reqs if r["prompt_tokens"] >= 500]
 print(f"Split: {len(short_reqs)} Short requests (<500 tokens), {len(long_reqs)} Long requests (>=500 tokens)")
 
 # ==============================================================================
-# 5. Statistics Calculation Function
+# 6. Statistics Calculation Function
 # ==============================================================================
 def calculate_stats_for_group(requests_group, scorer_name, is_final_score=False):
     if not requests_group:
@@ -179,17 +297,17 @@ def calculate_stats_for_group(requests_group, scorer_name, is_final_score=False)
     return stats
 
 # ==============================================================================
-# 6. Plotting Function
+# 7. Plotting Function
 # ==============================================================================
 def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filename, is_final_score=False):
     if not requests_group:
         return
         
-    # Organize data: pod_hash -> [ (timestamp, score) ]
     pod_data = {}
     
     for r in requests_group:
-        ts = r["ts"]
+        # Subtract start_time to get relative time in seconds since run start
+        ts = r["ts"] - start_time
         for pod_hash, plugins in r["pods"].items():
             if is_final_score:
                 score = plugins.get("_final_score")
@@ -213,14 +331,15 @@ def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filen
         plt.step(times, scores, label=f"Pod {pod_hash}", where='post', alpha=0.8, linewidth=1.5)
         
     ax = plt.gca()
-    ax.xaxis.set_major_formatter(ticker.FormatStrFormatter('%.3f'))
+    # Format X-axis to show relative seconds clearly
+    ax.xaxis.set_major_formatter(ticker.FormatStrFormatter('%.1f'))
     plt.xticks(rotation=15)
     
     run_name = os.path.basename(run_dir.rstrip('/'))
     title_suffix = f"({group_label} requests, <500 tokens)" if group_label == "Short" else f"({group_label} requests, >=500 tokens)"
     
     plt.title(f"EPP {scorer_name} Over Time {title_suffix} - {run_name}", fontsize=12, fontweight='bold')
-    plt.xlabel("Request Timestamp (Unix Epoch)", fontsize=11)
+    plt.xlabel("Time (seconds since run start)", fontsize=11)
     plt.ylabel(f"{scorer_name} Value", fontsize=11)
     plt.grid(True, which="both", ls="-", alpha=0.2)
     plt.legend(loc="upper right")
@@ -232,7 +351,7 @@ def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filen
     print(f"📊 Saved: {output_path}")
 
 # ==============================================================================
-# 7. Generate All Plots and Collect Stats
+# 8. Generate All Plots and Collect Stats
 # ==============================================================================
 scorers_to_plot = [
     "queue-scorer",
@@ -256,25 +375,21 @@ for reqs_group, group_label in groups:
         
     print(f"\n📈 Generating plots and calculating stats for {group_label} requests...")
     
-    # 1. Process individual scorers
     for scorer in scorers_to_plot:
         filename = f"{scorer.replace('-', '_')}_over_time_{group_label.lower()}.png"
         plot_scorer_for_group(reqs_group, group_label, scorer, filename)
         
-        # Collect stats
         stats = calculate_stats_for_group(reqs_group, scorer)
         all_stats[group_label][scorer] = stats
         
-    # 2. Process final reconstructed score
     filename = f"final_score_over_time_{group_label.lower()}.png"
     plot_scorer_for_group(reqs_group, group_label, "Final Combined Score", filename, is_final_score=True)
     
-    # Collect stats
     stats = calculate_stats_for_group(reqs_group, "Final Combined Score", is_final_score=True)
     all_stats[group_label]["Final Combined Score"] = stats
 
 # ==============================================================================
-# 8. Print and Save Statistics Summary
+# 9. Print and Save Statistics Summary
 # ==============================================================================
 summary_lines = []
 summary_lines.append("\n" + "="*80)
@@ -300,7 +415,6 @@ for group_label in ["Short", "Long"]:
         
     for pod in sorted(all_pods):
         first_row = True
-        # Sort scorers to keep order consistent: Individual scorers first, then Final Combined Score
         sorted_scorers = sorted([s for s in group_stats.keys() if s != "Final Combined Score"]) + ["Final Combined Score"]
         
         for scorer in sorted_scorers:
@@ -325,7 +439,6 @@ for group_label in ["Short", "Long"]:
 summary_text = "\n".join(summary_lines)
 print(summary_text)
 
-# Save to file in the run directory
 stats_file = os.path.join(run_dir, "score_statistics.txt")
 with open(stats_file, 'w') as f:
     f.write(summary_text)

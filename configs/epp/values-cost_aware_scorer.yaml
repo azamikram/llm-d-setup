@@ -11,7 +11,7 @@ inferenceExtension:
       - type: prefix-cache-scorer
         parameters:
           prefixLengthWeight: 0.5
-          maxModelLen: 6000
+          maxModelLen: 5000
       schedulingProfiles:
       - name: default
         plugins:

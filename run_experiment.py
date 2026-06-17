@@ -191,7 +191,7 @@ def main():
             
             # Run scorer plotting script on the resultant directory
             print(f"\n📊 Generating EPP scorer timeseries plots and stats for Usecase A...")
-            plot_cmd_a = ["python3", "plot_scorers_split.py", path_a]
+            plot_cmd_a = ["python3", "scripts/plotting/plot_scorers_split.py", path_a]
             try:
                 subprocess.run(plot_cmd_a, cwd=setup_dir, check=True)
             except subprocess.CalledProcessError as e:
@@ -231,7 +231,7 @@ def main():
             
             # Run scorer plotting script on the resultant directory
             print(f"\n📊 Generating EPP scorer timeseries plots and stats for Usecase B...")
-            plot_cmd_b = ["python3", "plot_scorers_split.py", path_b]
+            plot_cmd_b = ["python3", "scripts/plotting/plot_scorers_split.py", path_b]
             try:
                 subprocess.run(plot_cmd_b, cwd=setup_dir, check=True)
             except subprocess.CalledProcessError as e:
