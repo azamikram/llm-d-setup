@@ -251,8 +251,8 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
   EPP_POD=""
   EPP_LOG_PID=""
   if [ "$CAPTURE_EPP_LOGS" = "true" ]; then
-    # Matches any pod name containing '-epp-' and ending with standard deployment hashes
-    EPP_POD=$(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | grep -E -- '-epp-[a-z0-9]+-[a-z0-9]+$' | head -n 1 || echo "")
+    # Matches any pod name containing '-epp-', excluding those that are terminating (have a deletionTimestamp)
+    EPP_POD=$(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}' | awk '$2=="" {print $1}' | grep -E -- '-epp-[a-z0-9]+-[a-z0-9]+$' | head -n 1 || echo "")
     
     if [ -n "$EPP_POD" ]; then
       echo "   🎬 Starting live EPP log stream from pod '$EPP_POD'..."
@@ -407,6 +407,8 @@ if [ -d "$RUN_FOLDER" ]; then
     echo "   Running analyze_epp_logs.py..."
     python3 "$WORKSPACE_ROOT/scripts/analyze_epp_logs.py" "$RUN_FOLDER/epp.log" --output-dir "$RUN_FOLDER" > "$RUN_FOLDER/analyze_epp_logs.log" 2>&1
     echo "✅ EPP routing analysis successfully saved to: $RUN_FOLDER/routing_analysis.txt"
+    echo "   Running plot_epp_refresh_interval.py..."
+    python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refresh_interval.py" "$RUN_FOLDER/epp.log"
   fi
 else
   echo "❌ Error: Run folder does not exist: $RUN_FOLDER"

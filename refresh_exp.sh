@@ -2,6 +2,7 @@
 
 python3 run_interval_sweep.py \
     --base-epp-config configs/epp/values-metric_refresh.yaml \
-    --workload-config configs/workloads/shared_prefix.yaml \
+    --workload-config configs/workloads/spike_shared_prefix.yaml \
     --namespace refresh-ns \
-    --intervals 200,100,50,25,12
+    --capture-epp-logs \
+    --intervals 6,12,25,50,100,200,400,800

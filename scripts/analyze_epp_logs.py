@@ -24,6 +24,10 @@ def parse_logs(log_file, start_time=None, end_time=None):
     })
 
     for line in log_file:
+        # Fast pre-filtering: skip lines that are definitely not routing decisions
+        if "Calculated score" not in line and "Completed running picker plugin successfully" not in line:
+            continue
+            
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
@@ -149,10 +153,18 @@ def main():
 
     if args.output_dir:
         os.makedirs(args.output_dir, exist_ok=True)
-        output_path = os.path.join(args.output_dir, "routing_analysis.txt")
-        with open(output_path, 'w') as f:
+        
+        # 1. Save human-readable text report
+        output_txt_path = os.path.join(args.output_dir, "routing_analysis.txt")
+        with open(output_txt_path, 'w') as f:
             print_summary(requests, out=f)
-        print(f"Saved EPP routing analysis to: {output_path}")
+        print(f"Saved EPP routing analysis report to: {output_txt_path}")
+        
+        # 2. Save machine-readable structured JSON data
+        output_json_path = os.path.join(args.output_dir, "routing_analysis.json")
+        with open(output_json_path, 'w') as f:
+            json.dump(requests, f, indent=2)
+        print(f"Saved EPP routing analysis data to: {output_json_path}")
     else:
         print_summary(requests, out=sys.stdout)
 

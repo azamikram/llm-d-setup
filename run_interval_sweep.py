@@ -4,43 +4,8 @@ import os
 import subprocess
 import sys
 import time
-import glob
 import re
-import shutil
-
-def load_project_env(setup_dir):
-    env_path = os.path.join(setup_dir, "configs", "project.env")
-    config = {}
-    if not os.path.exists(env_path):
-        return config
-    try:
-        with open(env_path, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith('#'):
-                    continue
-                if line.startswith('export '):
-                    line = line[7:]
-                parts = line.split('=', 1)
-                if len(parts) == 2:
-                    key = parts[0].strip()
-                    value = parts[1].strip().strip('"').strip("'")
-                    config[key] = value
-    except Exception as e:
-        print(f"Warning: Failed to load configs/project.env: {e}", file=sys.stderr)
-    return config
-
-def get_latest_run_dir(usecase_dir):
-    pattern = os.path.join(usecase_dir, "*")
-    run_dirs = glob.glob(pattern)
-    run_dirs = [
-        d for d in run_dirs 
-        if os.path.isdir(d) and re.match(r'^\d{10}$', os.path.basename(d))
-    ]
-    if not run_dirs:
-        return None
-    run_dirs.sort(key=lambda x: int(os.path.basename(x)), reverse=True)
-    return run_dirs[0]
+import experiment_common as common
 
 def generate_dynamic_epp_values(base_epp_path, interval_ms, temp_filename):
     with open(base_epp_path, 'r') as f:
@@ -58,7 +23,7 @@ def generate_dynamic_epp_values(base_epp_path, interval_ms, temp_filename):
 
 def main():
     setup_dir = os.path.dirname(os.path.realpath(__file__))
-    project_env = load_project_env(setup_dir)
+    project_env = common.load_project_env(setup_dir)
     
     parser = argparse.ArgumentParser(
         description="Sweep LLM Scheduling Experiments over refresh-metrics-interval values."
@@ -79,45 +44,12 @@ def main():
         help="Comma-separated list of intervals in milliseconds (default: 100,50,25)"
     )
     parser.add_argument(
-        "--namespace",
-        default=project_env.get("NAMESPACE", "sample-ns"),
-        help=f"Kubernetes namespace (default: {project_env.get('NAMESPACE', 'sample-ns')})"
-    )
-    parser.add_argument(
-        "--release",
-        default=project_env.get("RELEASE_NAME", "custom"),
-        help=f"Helm release name (default: {project_env.get('RELEASE_NAME', 'custom')})"
-    )
-    parser.add_argument(
-        "--version",
-        default=project_env.get("GAIE_VERSION", "v1.5.0"),
-        help=f"GAIE Helm chart version (default: {project_env.get('GAIE_VERSION', 'v1.5.0')})"
-    )
-    parser.add_argument(
-        "--project",
-        default=project_env.get("PROJECT"),
-        help=f"GCP Project ID (default: {project_env.get('PROJECT', 'None')})"
-    )
-    parser.add_argument(
-        "--settle-time",
-        type=int,
-        default=15,
-        help="Time in seconds to wait between experiments for GKE to settle (default: 15)"
-    )
-    parser.add_argument(
         "--output-dir",
         help="Parent directory to save sweep results (default: results/sweeps/metric_refresh_<timestamp>)"
     )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Print the commands that would be run without executing them."
-    )
-    parser.add_argument(
-        "--capture-epp-logs",
-        action="store_true",
-        help="Capture EPP logs during the run (default: false)."
-    )
+    
+    # Add common GKE/GCP arguments
+    common.add_common_arguments(parser, project_env)
     
     args = parser.parse_args()
     
@@ -157,72 +89,43 @@ def main():
         run_env = os.environ.copy()
         run_env["EXPERIMENT_ID"] = experiment_id
         
+        interval_target_dir = os.path.join(sweep_output_dir, f"interval_{interval}")
+        
         print(f"\n⚙️ Preparing configuration for interval {interval}ms...")
         if not args.dry_run:
             generate_dynamic_epp_values(base_epp_abs, interval, temp_epp_filename)
             print(f"   Created temp values file: {temp_epp_filename}")
             
         print(f"▶️ Running experiment for interval {interval}ms...")
-        cmd = [
-            "/usr/bin/env", "bash", "scripts/run_usecase.sh",
-            "-u", usecase_name,
-            "-c", workload_abs,
-            "-n", args.namespace,
-            "-r", args.release,
-            "-v", args.version
-        ]
-        if args.project:
-            cmd += ["-p", args.project]
-        if args.capture_epp_logs:
-            cmd += ["-l"]
-            
-        if args.dry_run:
-            print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd)}")
-        else:
-            try:
-                subprocess.run(cmd, cwd=setup_dir, check=True, env=run_env)
-            except subprocess.CalledProcessError as e:
-                print(f"❌ Error: Experiment for interval {interval}ms failed: {e}", file=sys.stderr)
-                if os.path.exists(temp_epp_filename):
-                    os.remove(temp_epp_filename)
-                sys.exit(1)
-                
-            usecase_results_root = os.path.join(setup_dir, "results", args.namespace, usecase_name)
-            run_dir = os.path.join(usecase_results_root, experiment_id)
-            if not os.path.exists(run_dir):
-                print(f"❌ Error: Could not find run folder: {run_dir}", file=sys.stderr)
-                if os.path.exists(temp_epp_filename):
-                    os.remove(temp_epp_filename)
-                sys.exit(1)
-                
-            interval_target_dir = os.path.join(sweep_output_dir, f"interval_{interval}")
-            print(f"   Moving results from {run_dir} to {interval_target_dir}...")
-            shutil.move(run_dir, interval_target_dir)
-            
-            results_dirs[interval] = interval_target_dir
-            
-            # Generate Time Series Plots for this interval if GCP project is supplied for Prometheus
-            if args.project:
-                print(f"   Generating time-series plots for interval {interval}ms...")
-                ts_cmd = [
-                    "python3", "scripts/plotting/generate_all_timeseries.py",
-                    interval_target_dir,
-                    "--project", args.project,
-                    "--namespace", args.namespace
-                ]
-                try:
-                    subprocess.run(ts_cmd, cwd=setup_dir, check=True)
-                except subprocess.CalledProcessError as e:
-                    print(f"   ⚠️ Warning: Failed to generate time-series plots for interval {interval}ms: {e}", file=sys.stderr)
-            
+        success = common.run_benchmark(
+            usecase_name=usecase_name,
+            workload_config=workload_abs,
+            namespace=args.namespace,
+            release=args.release,
+            version=args.version,
+            output_dir=interval_target_dir,
+            setup_dir=setup_dir,
+            experiment_id=experiment_id,
+            project=args.project,
+            capture_epp_logs=args.capture_epp_logs,
+            dry_run=args.dry_run
+        )
+        
+        if not success and not args.dry_run:
+            print(f"❌ Error: Experiment for interval {interval}ms failed.", file=sys.stderr)
             if os.path.exists(temp_epp_filename):
                 os.remove(temp_epp_filename)
-            if os.path.exists(usecase_results_root):
-                shutil.rmtree(usecase_results_root)
-                
-            if interval != intervals[-1]:
-                print(f"   Waiting {args.settle_time}s for GKE state to settle...")
-                time.sleep(args.settle_time)
+            sys.exit(1)
+            
+        if not args.dry_run:
+            results_dirs[interval] = interval_target_dir
+            
+        if os.path.exists(temp_epp_filename):
+            os.remove(temp_epp_filename)
+            
+        if interval != intervals[-1] and not args.dry_run:
+            print(f"   Waiting {args.settle_time}s for GKE state to settle...")
+            time.sleep(args.settle_time)
                 
     if args.dry_run:
         print("\n📊 [DRY-RUN] Sweep complete. Would run plotting/reporting step.")
@@ -257,6 +160,17 @@ def main():
         ], cwd=setup_dir, check=True)
     except subprocess.CalledProcessError as e:
         print(f"⚠️ Warning: Failed to generate throughput-latency sweep plots: {e}", file=sys.stderr)
+        
+    # Generate EPP metrics refresh interval CDF comparison plot (if logs captured)
+    if args.capture_epp_logs:
+        try:
+            print("\n📊 Generating EPP metrics refresh interval CDF comparison sweep plot...")
+            subprocess.run([
+                "python3", "scripts/plotting/plot_refresh_interval_cdf_sweep.py",
+                "--sweep-dir", sweep_output_dir
+            ], cwd=setup_dir, check=True)
+        except subprocess.CalledProcessError as e:
+            print(f"⚠️ Warning: Failed to generate EPP metrics refresh interval CDF sweep plot: {e}", file=sys.stderr)
         
     print("==================================================================")
     print("✅ ALL INTERVAL SWEEP RUNS COMPLETED SUCCESSFULLY!")

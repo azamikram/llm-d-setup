@@ -1,0 +1,61 @@
+endpoint:
+  stack_name: &stack_name inf-scheduling-Qwen3-32B
+  model: &model Qwen/Qwen3-32B
+  namespace: &namespace ${NAMESPACE}
+  base_url: &url http://${IP}
+  hf_token_secret: llm-d-hf-token
+
+control:
+  work_dir: /usr/local/google/home/azamikram/llm-d-bench-work
+  kubectl: kubectl
+
+harness:
+  name: &harness_name inference-perf
+  results_pvc: ${BENCHMARK_PVC}
+  namespace: *namespace
+  parallelism: 1
+  wait_timeout: 6000
+  image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/inference-perf:dev
+
+env:
+  - name: RAYON_NUM_THREADS
+    value: "4"
+
+workload:
+  spike_shared_prefix:
+    load:
+      type: constant
+      stages:
+        - rate: 1
+          duration: 1
+
+        - rate: 300
+          duration: 1
+    data:
+      type: shared_prefix
+      shared_prefix:
+        num_groups: 1
+        num_prompts_per_group: 1000
+        system_prompt_len: 1000
+        question_len: 5000
+        output_len: 100
+        enable_multi_turn_chat: false
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true
+        metrics_only: true
+    api:
+      type: completion
+      streaming: true
+    server:
+      type: vllm
+      model_name: *model
+      base_url: *url
+      ignore_eos: true
+    tokenizer:
+      pretrained_model_name_or_path: *model
+    storage:
+      local_storage:
+        path: /requests/inference-perf_${EXPERIMENT_ID}_Burst_shared_prefix
