@@ -409,6 +409,8 @@ if [ -d "$RUN_FOLDER" ]; then
     echo "✅ EPP routing analysis successfully saved to: $RUN_FOLDER/routing_analysis.txt"
     echo "   Running plot_epp_refresh_interval.py..."
     python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refresh_interval.py" "$RUN_FOLDER/epp.log"
+    echo "   Running plot_epp_refreshed_metrics.py..."
+    python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refreshed_metrics.py" "$RUN_FOLDER/epp.log"
   fi
 else
   echo "❌ Error: Run folder does not exist: $RUN_FOLDER"

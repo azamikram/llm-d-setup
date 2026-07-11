@@ -57,7 +57,7 @@ def plot_refresh_interval(log_path, output_path=None):
             
     with open(log_path, 'r') as f:
         for line in f:
-            if '"msg":"Refreshed metrics"' not in line:
+            if 'Refreshed metrics' not in line:
                 continue
             try:
                 entry = json.loads(line)

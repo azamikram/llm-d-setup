@@ -41,7 +41,7 @@ def extract_deltas_from_run(run_dir):
     try:
         with open(log_path, 'r') as f:
             for line in f:
-                if '"msg":"Refreshed metrics"' not in line:
+                if 'Refreshed metrics' not in line:
                     continue
                 try:
                     entry = json.loads(line)
@@ -112,7 +112,7 @@ def main():
     interval_dirs.sort(key=lambda x: x["interval"], reverse=True)
     
     # Color palette
-    colormap = plt.cm.get_cmap("tab10")
+    colormap = matplotlib.colormaps["tab10"]
     
     plt.figure(figsize=(10, 6))
     

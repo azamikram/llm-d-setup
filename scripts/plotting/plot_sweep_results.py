@@ -139,7 +139,7 @@ def generate_sweep_cdfs(sweep_dir, stage_num, qps, output_png):
     sorted_intervals = sorted(list(intervals_data.keys()))
     num_intervals = len(sorted_intervals)
     
-    cmap = plt.get_cmap("tab10")
+    cmap = matplotlib.colormaps["tab10"]
     colors = {interval: cmap(i / max(1, num_intervals - 1)) for i, interval in enumerate(sorted_intervals)}
     
     fig, axes = plt.subplots(1, 3, figsize=(18, 5))
@@ -171,8 +171,9 @@ def generate_sweep_cdfs(sweep_dir, stage_num, qps, output_png):
     
     # Global Legend
     handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='lower center', ncol=len(labels), 
-               bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
+    if handles and labels:
+        fig.legend(handles, labels, loc='lower center', ncol=len(labels), 
+                   bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
     
     plt.tight_layout()
     fig.subplots_adjust(bottom=0.18)
@@ -406,8 +407,9 @@ def main():
     
     # Global Legend
     handles, labels = axes_lat[0].get_legend_handles_labels()
-    fig_lat.legend(handles, labels, loc='lower center', ncol=len(labels), 
-                   bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
+    if handles and labels:
+        fig_lat.legend(handles, labels, loc='lower center', ncol=len(labels), 
+                       bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
     
     plt.tight_layout()
     fig_lat.subplots_adjust(bottom=0.18)
@@ -492,8 +494,9 @@ def main():
     handles1, labels1 = axes_cpu[1].get_legend_handles_labels()
     global_handles = [idle_marker] + handles1
     global_labels = [idle_marker.get_label()] + labels1
-    fig_cpu.legend(global_handles, global_labels, loc='lower center', ncol=len(global_labels), 
-                   bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
+    if global_handles and global_labels:
+        fig_cpu.legend(global_handles, global_labels, loc='lower center', ncol=len(global_labels), 
+                       bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
     
     plt.tight_layout()
     fig_cpu.subplots_adjust(bottom=0.18)
@@ -527,8 +530,9 @@ def main():
     
     # Global Legend
     handles, labels = axes_tp[0].get_legend_handles_labels()
-    fig_tp.legend(handles, labels, loc='lower center', ncol=len(labels), 
-                   bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
+    if handles and labels:
+        fig_tp.legend(handles, labels, loc='lower center', ncol=len(labels), 
+                       bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
     
     plt.tight_layout()
     fig_tp.subplots_adjust(bottom=0.18)
@@ -567,8 +571,9 @@ def main():
     
     # Global Legend
     handles, labels = axes_tok[0].get_legend_handles_labels()
-    fig_tok.legend(handles, labels, loc='lower center', ncol=len(labels), 
-                   bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
+    if handles and labels:
+        fig_tok.legend(handles, labels, loc='lower center', ncol=len(labels), 
+                       bbox_to_anchor=(0.5, -0.06), fontsize=11, frameon=True)
     
     plt.tight_layout()
     fig_tok.subplots_adjust(bottom=0.18)

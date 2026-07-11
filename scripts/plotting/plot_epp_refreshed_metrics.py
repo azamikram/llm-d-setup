@@ -56,12 +56,14 @@ def plot_refreshed_metrics(log_path, output_path=None):
             print(f"Warning: Failed to parse harness.log: {e}", file=sys.stderr)
             
     raw_entries = []
-    # Regex to extract WaitingQueueSize from the Go struct string
+    # Regex to extract metrics from the Go struct string
     qsize_pattern = re.compile(r'WaitingQueueSize:(\d+)')
+    rreq_pattern = re.compile(r'RunningRequestsSize:(\d+)')
+    kv_pattern = re.compile(r'KVCacheUsagePercent:([\d.eE+-]+)')
     
     with open(log_path, 'r') as f:
         for line in f:
-            if '"msg":"Refreshed metrics"' not in line:
+            if 'Refreshed metrics' not in line:
                 continue
             try:
                 entry = json.loads(line)
@@ -71,15 +73,18 @@ def plot_refreshed_metrics(log_path, output_path=None):
                 updated_str = entry.get("updated", "")
                 
                 if ts is not None and pod_name and updated_str:
-                    # Clean the pod name (remove rank suffix e.g. -rank-0)
                     clean_pod = pod_name.split("-rank-")[0]
                     pod_hash = clean_pod[-5:] if len(clean_pod) >= 5 else clean_pod
                     
-                    # Extract WaitingQueueSize from the Go struct string
                     qsize_match = qsize_pattern.search(updated_str)
-                    if qsize_match:
-                        q_size = int(qsize_match.group(1))
-                        raw_entries.append((ts, pod_hash, q_size))
+                    rreq_match = rreq_pattern.search(updated_str)
+                    kv_match = kv_pattern.search(updated_str)
+                    
+                    q_size = int(qsize_match.group(1)) if qsize_match else 0
+                    r_req = int(rreq_match.group(1)) if rreq_match else 0
+                    kv_pct = float(kv_match.group(1)) * 100.0 if kv_match else 0.0
+                    
+                    raw_entries.append((ts, pod_hash, q_size, r_req, kv_pct))
             except json.JSONDecodeError:
                 continue
                 
@@ -87,81 +92,86 @@ def plot_refreshed_metrics(log_path, output_path=None):
         print("Error: No 'Refreshed metrics' log lines found in EPP log.", file=sys.stderr)
         sys.exit(1)
         
-    # Sort chronologically
     raw_entries.sort(key=lambda x: x[0])
     
-    # Fallback if start_time not found
     if start_time is None:
         start_time = raw_entries[0][0]
         print(f"Using first EPP log timestamp as baseline: {start_time}")
         
-    # Filter data: keep only those during the active benchmark (starting 5s before Stage 0)
     plot_start_ts = start_time - 5
     
-    for ts, pod, q_size in raw_entries:
+    # pod_name -> list of (rel_time, q_size, r_req, kv_pct)
+    for ts, pod, q_size, r_req, kv_pct in raw_entries:
         if ts >= plot_start_ts:
             rel_time = ts - start_time
-            pod_data[pod].append((rel_time, q_size))
+            pod_data[pod].append((rel_time, q_size, r_req, kv_pct))
             
     if not any(pod_data.values()):
         print("Error: No data points found within the active benchmark time window.", file=sys.stderr)
         sys.exit(1)
         
-    # Print some statistics about the refreshed metrics logs
     total_logs = len(raw_entries)
     duration = raw_entries[-1][0] - raw_entries[0][0]
     avg_freq = total_logs / duration if duration > 0 else 0
     print(f"Parsed {total_logs} 'Refreshed metrics' logs over {duration:.2f} seconds.")
     print(f"Average global logging frequency: {avg_freq:.2f} Hz ({avg_freq/3:.2f} Hz per pod)")
     
-    # Plotting
-    plt.figure(figsize=(12, 6))
+    sorted_pods = sorted(pod_data.keys())
+    cmap = matplotlib.colormaps["tab10"]
+    pod_colors = {pod: cmap(i % 10) for i, pod in enumerate(sorted_pods)}
     
-    for pod_hash, points in sorted(pod_data.items()):
-        points.sort(key=lambda x: x[0])
-        times = [pt[0] for pt in points]
-        q_sizes = [pt[1] for pt in points]
-        plt.step(times, q_sizes, label=f"Pod {pod_hash}", where='post', alpha=0.8, linewidth=1.5)
-        
-    ax = plt.gca()
-    
-    # Add stage markers
-    if stage_timings:
-        trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
-        stages = sorted(stage_timings.keys())
-        all_times = [pt[0] for points in pod_data.values() for pt in points]
-        last_time = max(all_times) if all_times else 0
-        
-        for stage in stages:
-            st = stage_timings[stage]
-            if "start" in st:
-                t_start = st["start"] - start_time
-                if 0 <= t_start <= last_time:
-                    ax.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
-                    ax.text(t_start + 1.0, 0.95, f"S{stage}", transform=trans, rotation=90, 
-                             verticalalignment='top', fontsize=8, color='gray')
-            if "end" in st:
-                t_end = st["end"] - start_time
-                if 0 <= t_end <= last_time:
-                    ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
-                    
-    plt.xlabel("Time (seconds since benchmark start)", fontsize=11)
-    plt.ylabel("Refreshed Queue Size (WaitingQueueSize)", fontsize=11)
-    plt.title(f"EPP Refreshed Queue Depth Over Time - {os.path.basename(run_dir)}", fontsize=12, fontweight='bold')
-    plt.grid(True, which="both", ls="-", alpha=0.2)
-    plt.legend(loc="upper left")
-    
-    # Force Y-axis to use integers only
-    ax.yaxis.set_major_locator(ticker.MaxNLocator(integer=True))
-    
-    if output_path is None:
-        output_dir = os.path.join(run_dir, "scoring_functions")
-        os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, "epp_refreshed_queue_depth_timeseries.png")
-        
-    plt.savefig(output_path, dpi=150)
-    plt.close()
-    print(f"📊 Successfully saved refreshed queue depth plot to: {output_path}")
+    all_times = [pt[0] for points in pod_data.values() for pt in points]
+    last_time = max(all_times) if all_times else 0
+
+    metrics_config = [
+        ("Waiting Queue Size", "epp_refreshed_queue_depth_timeseries.png", 1, True),
+        ("Running Requests", "epp_refreshed_running_requests_timeseries.png", 2, True),
+        ("KV Cache Usage (%)", "epp_refreshed_kv_cache_usage_timeseries.png", 3, False)
+    ]
+
+    output_dir = os.path.dirname(output_path) if output_path else os.path.join(run_dir, "scoring_functions")
+    os.makedirs(output_dir, exist_ok=True)
+
+    for metric_title, filename, idx, integer_y in metrics_config:
+        plt.figure(figsize=(12, 6))
+        ax = plt.gca()
+
+        for pod in sorted_pods:
+            pts = sorted(pod_data[pod], key=lambda x: x[0])
+            times = [pt[0] for pt in pts]
+            vals = [pt[idx] for pt in pts]
+            color = pod_colors[pod]
+            plt.step(times, vals, label=f"Pod {pod}", where='post', alpha=0.8, linewidth=1.5, color=color)
+
+        if stage_timings:
+            trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
+            stages = sorted(stage_timings.keys())
+            for stage in stages:
+                st = stage_timings[stage]
+                if "start" in st:
+                    t_start = st["start"] - start_time
+                    if 0 <= t_start <= last_time:
+                        ax.axvline(x=t_start, color='gray', linestyle='--', alpha=0.5)
+                        ax.text(t_start + 1.0, 0.95, f"S{stage}", transform=trans, rotation=90, 
+                                 verticalalignment='top', fontsize=8, color='gray')
+                if "end" in st:
+                    t_end = st["end"] - start_time
+                    if 0 <= t_end <= last_time:
+                        ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
+
+        plt.xlabel("Time (seconds since benchmark start)", fontsize=11)
+        plt.ylabel(metric_title, fontsize=11)
+        plt.title(f"EPP Refreshed {metric_title} Over Time - {os.path.basename(run_dir)}", fontsize=12, fontweight='bold')
+        plt.grid(True, which="both", ls="-", alpha=0.2)
+        plt.legend(loc="upper left")
+
+        if integer_y:
+            ax.yaxis.set_major_locator(ticker.MaxNLocator(integer=True))
+
+        target_file = output_path if (output_path and filename in output_path) else os.path.join(output_dir, filename)
+        plt.savefig(target_file, dpi=150)
+        plt.close()
+        print(f"📊 Successfully saved {metric_title} plot to: {target_file}")
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:

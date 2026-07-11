@@ -17,20 +17,28 @@ _gmp_token_cache = {"token": None}
 
 def get_gmp_token():
     if _gmp_token_cache["token"] is None:
+        token = None
         try:
-            _gmp_token_cache["token"] = subprocess.check_output(
-                ["gcloud", "auth", "print-access-token"],
+            token = subprocess.check_output(
+                ["gcloud", "auth", "application-default", "print-access-token"],
                 stderr=subprocess.DEVNULL,
             ).decode().strip()
         except Exception as e:
-            print(f"Warning: Could not get gcloud personal auth token: {e}", file=sys.stderr)
-            _gmp_token_cache["token"] = ""
+            try:
+                token = subprocess.check_output(
+                    ["gcloud", "auth", "print-access-token"],
+                    stderr=subprocess.DEVNULL,
+                ).decode().strip()
+            except Exception as e2:
+                print(f"Warning: Could not get gcloud token (ADC or personal): {e2}", file=sys.stderr)
+                print("GMP metric queries will be skipped. Ensure you have run: gcloud auth application-default login", file=sys.stderr)
+        _gmp_token_cache["token"] = token or ""
     return _gmp_token_cache["token"]
 
 def gmp_query(project, query, eval_time):
     token = get_gmp_token()
     if not token:
-        return 0.0
+        raise RuntimeError("Failed to obtain gcloud authentication token for GMP query. Ensure you have run: gcloud auth application-default login")
     
     gmp_url = f"https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/query"
     params = urllib.parse.urlencode({"query": query, "time": str(int(eval_time))})
@@ -47,8 +55,8 @@ def gmp_query(project, query, eval_time):
             return 0.0
         return float(result[0]["value"][1])
     except Exception as e:
-        print(f"Warning: GMP query failed: {e}", file=sys.stderr)
-        return 0.0
+        print(f"Error: GMP query failed: {e}", file=sys.stderr)
+        raise
 
 def deploy_epp(setup_dir, usecase_name, temp_epp_filename, namespace, release, version):
     print(f"   Upgrading EPP Helm release '{release}' with config: {temp_epp_filename}...")

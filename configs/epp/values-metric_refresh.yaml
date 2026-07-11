@@ -4,6 +4,7 @@ inferenceExtension:
     registry: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference
     repository: llm-d-inference-scheduler
     tag: dev
+    imagePullPolicy: Always
 
   replicas: 1
   flags:

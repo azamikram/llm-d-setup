@@ -50,6 +50,8 @@ spec:
         - --enable-prompt-tokens-details
         - --otlp-traces-endpoint=http://otel-collector:4317
         - --collect-detailed-traces=all
+        - --enable-zmq-metrics
+        - --zmq-metrics-port=5556
         command:
         - vllm
         - serve
@@ -68,7 +70,8 @@ spec:
           value: "parentbased_traceidratio"
         - name: OTEL_TRACES_SAMPLER_ARG
           value: "1.0"
-        image: vllm/vllm-openai:v0.19.1
+        image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/vllm:dev
+        imagePullPolicy: Always
         livenessProbe:
           failureThreshold: 3
           httpGet:
