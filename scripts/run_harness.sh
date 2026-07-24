@@ -547,6 +547,7 @@ for _run_idx in $(seq 1 $_repeat); do
     fi
 
     run_workload=$(cat <<RUN_WORKLOAD
+    ulimit -n 65536 2>/dev/null || ulimit -n 4096 2>/dev/null || true
     export LLMDBENCH_RUN_EXPERIMENT_ID="${_run_experiment_id}"
     
     _results_dir="${RESULTS_DIR_PREFIX}/inference-perf_${_run_experiment_id}"

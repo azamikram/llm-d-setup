@@ -235,21 +235,21 @@ def extract_metrics(results_dir, project=None, start_time=None, namespace="sampl
             with open(f, 'r') as file:
                 data = json.load(file)
         
-        load_summary = data.get("load_summary", {})
-        successes = data.get("successes", {})
-        failures = data.get("failures", {})
+        load_summary = data.get("load_summary") or {}
+        successes = data.get("successes") or {}
+        failures = data.get("failures") or {}
         
-        dispatched = load_summary.get("count", 0)
-        fail_count = failures.get("count", 0)
+        dispatched = load_summary.get("count", 0) or 0
+        fail_count = failures.get("count", 0) or 0
         success_rate = ((dispatched - fail_count) / dispatched * 100) if dispatched > 0 else 0.0
         
-        lat = successes.get("latency", {})
-        req_lat = lat.get("request_latency", {})
-        ttft = lat.get("time_to_first_token", {})
-        tpot = lat.get("time_per_output_token", {})
-        throughput = successes.get("throughput", {})
-        prompt_len = successes.get("prompt_len", {})
-        output_len = successes.get("output_len", {})
+        lat = successes.get("latency") or {}
+        req_lat = lat.get("request_latency") or {}
+        ttft = lat.get("time_to_first_token") or {}
+        tpot = lat.get("time_per_output_token") or {}
+        throughput = successes.get("throughput") or {}
+        prompt_len = successes.get("prompt_len") or {}
+        output_len = successes.get("output_len") or {}
         
         duration = load_summary.get("send_duration", 0.0)
         

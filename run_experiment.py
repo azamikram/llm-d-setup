@@ -37,6 +37,15 @@ def main():
         help="Disable Short/Long request splits in CDF plots."
     )
     
+    parser.add_argument(
+        "--label-a",
+        help="Custom display label for Usecase A in plots (default: CamelCase of usecase name)"
+    )
+    parser.add_argument(
+        "--label-b",
+        help="Custom display label for Usecase B in plots (default: CamelCase of usecase name)"
+    )
+    
     # Add common GKE/GCP arguments
     common.add_common_arguments(parser, project_env)
 
@@ -47,9 +56,9 @@ def main():
     if not workload_config:
         workload_config = os.path.join(setup_dir, "configs", "workloads", "bimodal.yaml")
 
-    # Convert usecase names to CamelCase for plotting labels
-    label_a = common.to_camel_case(args.usecase_a)
-    label_b = common.to_camel_case(args.usecase_b)
+    # Convert usecase names to CamelCase for plotting labels if labels not explicitly provided
+    label_a = args.label_a if args.label_a else common.to_camel_case(args.usecase_a)
+    label_b = args.label_b if args.label_b else common.to_camel_case(args.usecase_b)
 
     print("==================================================================")
     print("🚀 LLM-D EXPERIMENT ORCHESTRATOR")

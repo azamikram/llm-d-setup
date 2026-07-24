@@ -211,10 +211,10 @@ def main():
         help="Label for Run B in legends (default: Run B)."
     )
     parser.add_argument(
-        "--threshold",
+        "-t", "--threshold", "--split-threshold",
         type=int,
-        default=500,
-        help="Bimodal prompt length threshold in tokens to split Short/Long requests (default: 500)."
+        default=None,
+        help="Optional prompt token threshold to split Short/Long requests. If omitted, data is combined without splitting."
     )
     parser.add_argument(
         "--no-split",
@@ -230,7 +230,7 @@ def main():
     label_a = args.label_a
     label_b = args.label_b
     threshold = args.threshold
-    no_split = args.no_split
+    no_split = args.no_split or (threshold is None)
 
     is_dual = json_b is not None
 

@@ -11,6 +11,7 @@ import numpy as np
 import yaml
 import datetime
 import calendar
+import argparse
 
 # Add workspace root to sys.path to allow importing experiment_common
 script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -19,33 +20,37 @@ if workspace_root not in sys.path:
     sys.path.insert(0, workspace_root)
 import experiment_common as common
 
-if len(sys.argv) < 2:
-    print("Usage: python3 plot_scorers_split.py <run_directory>")
-    sys.exit(1)
+parser = argparse.ArgumentParser(description="Plot EPP scoring function timeseries.")
+parser.add_argument("run_dir", help="Path to run directory")
+parser.add_argument(
+    "-t", "--split-threshold", "--threshold",
+    type=int,
+    default=None,
+    help="Optional prompt token threshold to split requests into Short (<N) and Long (>=N). If omitted, data is combined."
+)
 
-run_dir = sys.argv[1]
+args = parser.parse_args()
+run_dir = args.run_dir
+split_threshold = args.split_threshold
+
 output_dir = os.path.join(run_dir, "scoring_functions")
 os.makedirs(output_dir, exist_ok=True)
 epp_file = os.path.join(run_dir, "routing_analysis.json")
 client_file = os.path.join(run_dir, "per_request_lifecycle_metrics.json")
 
 if not os.path.exists(epp_file) or not os.path.exists(client_file):
-    print(f"Error: Required files not found in {run_dir}")
+    print(f"Error: Required files not found in {run_dir}", file=sys.stderr)
     sys.exit(1)
-
-# Weights and active scorers will be loaded dynamically from epp-conf.yaml
 
 # ==============================================================================
 # Helper Functions
 # ==============================================================================
-# load_weights_from_epp_config has been relocated to experiment_common.py
 
 def parse_log_for_timings(results_dir):
     stage_timings = {}
     start_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run started')
     end_pattern = re.compile(r'^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*Stage (\d+) - run completed')
     
-    # Try harness.log first, then stdout.log
     log_files = ["harness.log", "stdout.log"]
     log_path = None
     for f in log_files:
@@ -119,13 +124,8 @@ for req_id, data in epp_data.items():
         
     pods_data = {}
     for pod_fullname, plugins in data.get("plugins", {}).items():
-        # Extract 5-character pod hash to match with client logs
         pod_hash = pod_fullname[-5:]
-        
-        # Store individual plugin scores
         pods_data[pod_hash] = dict(plugins)
-        
-        # Calculate and cache the final combined score for this pod
         pods_data[pod_hash]["_final_score"] = calculate_final_score(plugins)
         
     epp_reqs.append({
@@ -134,7 +134,6 @@ for req_id, data in epp_data.items():
         "pods": pods_data
     })
 
-# Sort EPP requests chronologically
 epp_reqs.sort(key=lambda x: x["ts"])
 print(f"Loaded {len(epp_reqs)} EPP requests from JSON.")
 
@@ -176,7 +175,7 @@ if unmatched_count > 0:
     print(f"⚠️ Warning: {unmatched_count} EPP routing decisions could not be matched to client metrics.")
 
 # ==============================================================================
-# 4. Determine Start Time for Time Alignment (Relative to Benchmark Start)
+# 4. Determine Start Time for Time Alignment
 # ==============================================================================
 stage_timings = parse_log_for_timings(run_dir)
 start_time = None
@@ -195,12 +194,19 @@ if start_time is None:
         print("Warning: No requests found. Using 0 as start time.")
 
 # ==============================================================================
-# 5. Split into Short and Long
+# 5. Group setup (Combined by default, or split if threshold specified)
 # ==============================================================================
-short_reqs = [r for r in matched_reqs if r["prompt_tokens"] < 500]
-long_reqs = [r for r in matched_reqs if r["prompt_tokens"] >= 500]
-
-print(f"Split: {len(short_reqs)} Short requests (<500 tokens), {len(long_reqs)} Long requests (>=500 tokens)")
+if split_threshold is None:
+    groups = [(matched_reqs, "Combined")]
+    print(f"Data grouping: Combined ({len(matched_reqs)} total requests, no short/long split).")
+else:
+    short_reqs = [r for r in matched_reqs if r["prompt_tokens"] < split_threshold]
+    long_reqs = [r for r in matched_reqs if r["prompt_tokens"] >= split_threshold]
+    groups = [
+        (short_reqs, "Short"),
+        (long_reqs, "Long")
+    ]
+    print(f"Data grouping: Split at {split_threshold} tokens -> {len(short_reqs)} Short requests (<{split_threshold}), {len(long_reqs)} Long requests (>={split_threshold}).")
 
 # ==============================================================================
 # 6. Statistics Calculation Function
@@ -236,16 +242,10 @@ def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filen
         return
         
     pod_data = {}
-    
     for r in requests_group:
-        # Store raw epoch timestamp, alignment will be done during plotting
         ts = r["ts"]
         for pod_hash, plugins in r["pods"].items():
-            if is_final_score:
-                score = plugins.get("_final_score")
-            else:
-                score = plugins.get(scorer_name)
-                
+            score = plugins.get("_final_score") if is_final_score else plugins.get(scorer_name)
             if score is not None:
                 if pod_hash not in pod_data:
                     pod_data[pod_hash] = []
@@ -256,24 +256,20 @@ def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filen
         
     plt.figure(figsize=(14, 6))
     
-    # Calculate min_ts among all matched EPP requests to use as independent baseline
     all_epp_times = [r["ts"] for r in requests_group]
     min_ts = min(all_epp_times) if all_epp_times else start_time
     
     for pod_hash, points in sorted(pod_data.items()):
         points.sort(key=lambda x: x[0])
-        # Align requests relative to min_ts to eliminate clock drift
         times = [pt[0] - min_ts for pt in points]
         scores = [pt[1] for pt in points]
         plt.step(times, scores, label=f"Pod {pod_hash}", where='post', alpha=0.8, linewidth=1.5)
         
     ax = plt.gca()
     
-    # Add stage markers (aligned relative to start_time, starting at 0s)
     if stage_timings:
         trans = mtransforms.blended_transform_factory(ax.transData, ax.transAxes)
         stages = sorted(stage_timings.keys())
-        # last_time is now relative to min_ts
         all_times = [pt[0] - min_ts for points in pod_data.values() for pt in points]
         last_time = max(all_times) if all_times else 0
         
@@ -290,16 +286,19 @@ def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filen
                 if 0 <= t_end <= last_time:
                     ax.axvline(x=t_end, color='lightgray', linestyle=':', alpha=0.5)
                     
-    # Format X-axis to show relative seconds clearly
     ax.xaxis.set_major_formatter(ticker.FormatStrFormatter('%.1f'))
     plt.xticks(rotation=15)
     
     run_name = os.path.basename(run_dir.rstrip('/'))
-    title_suffix = f"({group_label} requests, <500 tokens)" if group_label == "Short" else f"({group_label} requests, >=500 tokens)"
+    if group_label == "Combined":
+        title_suffix = ""
+    elif group_label == "Short":
+        title_suffix = f" (Short requests, <{split_threshold} tokens)"
+    else:
+        title_suffix = f" (Long requests, >={split_threshold} tokens)"
     
-    plt.title(f"EPP {scorer_name} Over Time {title_suffix} - {run_name}", fontsize=12, fontweight='bold')
+    plt.title(f"EPP {scorer_name} Over Time{title_suffix} - {run_name}", fontsize=12, fontweight='bold')
     plt.xlabel("Time (seconds since run start)", fontsize=11)
-
     plt.ylabel(f"{scorer_name} Value", fontsize=11)
     plt.grid(True, which="both", ls="-", alpha=0.2)
     plt.legend(loc="upper right")
@@ -313,32 +312,25 @@ def plot_scorer_for_group(requests_group, group_label, scorer_name, output_filen
 # ==============================================================================
 # 8. Generate All Plots and Collect Stats
 # ==============================================================================
-# scorers_to_plot is loaded dynamically from EPP config at the top
-
-groups = [
-    (short_reqs, "Short"),
-    (long_reqs, "Long")
-]
-
-all_stats = {
-    "Short": {},
-    "Long": {}
-}
+all_stats = {}
 
 for reqs_group, group_label in groups:
     if not reqs_group:
         continue
         
     print(f"\n📈 Generating plots and calculating stats for {group_label} requests...")
+    all_stats[group_label] = {}
+    
+    suffix = f"_{group_label.lower()}" if split_threshold is not None else ""
     
     for scorer in scorers_to_plot:
-        filename = f"{scorer.replace('-', '_')}_over_time_{group_label.lower()}.png"
+        filename = f"{scorer.replace('-', '_')}_over_time{suffix}.png"
         plot_scorer_for_group(reqs_group, group_label, scorer, filename)
         
         stats = calculate_stats_for_group(reqs_group, scorer)
         all_stats[group_label][scorer] = stats
         
-    filename = f"final_score_over_time_{group_label.lower()}.png"
+    filename = f"final_score_over_time{suffix}.png"
     plot_scorer_for_group(reqs_group, group_label, "Final Combined Score", filename, is_final_score=True)
     
     stats = calculate_stats_for_group(reqs_group, "Final Combined Score", is_final_score=True)
@@ -352,7 +344,7 @@ summary_lines.append("\n" + "="*80)
 summary_lines.append("📊 EPP ROUTING SCORE STATISTICS SUMMARY")
 summary_lines.append("="*80)
 
-for group_label in ["Short", "Long"]:
+for group_label in all_stats.keys():
     group_stats = all_stats[group_label]
     has_stats = any(len(scorer_stats) > 0 for scorer_stats in group_stats.values())
     if not has_stats:
@@ -399,4 +391,4 @@ stats_file = os.path.join(output_dir, "score_statistics.txt")
 with open(stats_file, 'w') as f:
     f.write(summary_text)
 print(f"\n📝 Saved statistics summary to: {stats_file}")
-print("\n✅ All split plots and statistics generated successfully!")
+print("\n✅ All plots and statistics generated successfully!")

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TARGET_CASE="static"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -u|--usecase)
+      TARGET_CASE="$2"
+      shift 2
+      ;;
+    *)
+      echo "Error: Unknown option: $1"
+      exit 1
+      ;;
+  esac
+done
+
+case "$TARGET_CASE" in
+  static)
+    USECASE_NAME="static-prefill"
+    LABEL="Static"
+    ;;
+  dynamic)
+    USECASE_NAME="dynamic-prefill"
+    LABEL="Dynamic"
+    ;;
+  *)
+    echo "Error: Invalid usecase '$TARGET_CASE'. Supported options: static, dynamic"
+    exit 1
+    ;;
+esac
+
+echo "Running prefill throughput benchmark: usecase '$USECASE_NAME' (Label: $LABEL)"
+
+# Ensure vLLM metrics scraping is enabled in namespace
+kubectl apply -f configs/infrastructure/vllm-podmonitoring.yaml -n prefill-throughput-ns 2>/dev/null || true
+
+bash scripts/run_usecase.sh \
+    -b default \
+    -u "$USECASE_NAME" \
+    -w configs/workloads/code_generation_k.yaml \
+    -n prefill-throughput-ns \
+    -l

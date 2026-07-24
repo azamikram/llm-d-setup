@@ -411,6 +411,8 @@ if [ -d "$RUN_FOLDER" ]; then
     python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refresh_interval.py" "$RUN_FOLDER/epp.log"
     echo "   Running plot_epp_refreshed_metrics.py..."
     python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refreshed_metrics.py" "$RUN_FOLDER/epp.log"
+    echo "   Running plot_scorers_split.py..."
+    python3 "$WORKSPACE_ROOT/scripts/plotting/plot_scorers_split.py" "$RUN_FOLDER"
   fi
 else
   echo "❌ Error: Run folder does not exist: $RUN_FOLDER"

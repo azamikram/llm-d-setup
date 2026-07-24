@@ -202,8 +202,8 @@ def load_weights_from_epp_config(run_directory):
         for p in plugins:
             ref = p.get("pluginRef")
             weight = p.get("weight")
-            if ref and weight is not None:
-                weights[ref] = float(weight)
+            if ref:
+                weights[ref] = float(weight) if weight is not None else 1.0
                 
         if weights:
             print(f"Loaded weights from EPP config: {weights}")

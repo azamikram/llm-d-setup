@@ -1,0 +1,103 @@
+endpoint:
+  stack_name: &stack_name inf-scheduling-Qwen3-32B
+  model: &model Qwen/Qwen3-32B
+  namespace: &namespace ${NAMESPACE}
+  base_url: &url http://${IP}
+  hf_token_secret: llm-d-hf-token
+
+control:
+  work_dir: /usr/local/google/home/azamikram/llm-d-bench-work
+  kubectl: kubectl
+
+harness:
+  name: &harness_name inference-perf
+  results_pvc: ${BENCHMARK_PVC}
+  namespace: *namespace
+  parallelism: 1
+  wait_timeout: 6000
+  image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/inference-perf:dev
+
+env:
+  - name: RAYON_NUM_THREADS
+    value: "4"
+
+workload:
+  code_generation_k:
+    load:
+      type: constant
+      num_workers: 4
+      stages:
+        - rate: 1
+          duration: 1
+
+        - rate: 2
+          duration: 30
+        # - rate: 4
+        #   duration: 30
+        # - rate: 6
+        #   duration: 30
+        # - rate: 8
+        #   duration: 30
+        # - rate: 10
+        #   duration: 30
+        # - rate: 12
+        #   duration: 30
+        # - rate: 14
+        #   duration: 30
+        # - rate: 16
+        #   duration: 30
+    data:
+      type: conversation_replay
+      conversation_replay:
+        seed: 42
+        num_conversations: 1000
+        shared_system_prompt_len: 3000
+        dynamic_system_prompt_len:
+          type: uniform
+          min: 15000
+          max: 100000
+          mean: 55000
+          std_dev: 25000
+        turns_per_conversation:
+          type: normal
+          min: 2
+          max: 20
+          mean: 6
+          std_dev: 3.5
+        input_tokens_per_turn:
+          type: lognormal
+          min: 100
+          max: 10000
+          mean: 1500
+          std_dev: 1200
+        output_tokens_per_turn:
+          type: lognormal
+          min: 50
+          max: 4000
+          mean: 800
+          std_dev: 600
+        tool_call_latency_sec:
+          type: normal
+          min: 0
+          max: 0
+          mean: 0
+          std_dev: 0
+    report:
+      request_lifecycle:
+        summary: true
+        per_stage: true
+        per_request: true
+        metrics_only: true
+    api:
+      type: completion
+      streaming: true
+    server:
+      type: vllm
+      model_name: *model
+      base_url: *url
+      ignore_eos: true
+    tokenizer:
+      pretrained_model_name_or_path: *model
+    storage:
+      local_storage:
+        path: /requests/inference-perf_${EXPERIMENT_ID}_code_generation_k
