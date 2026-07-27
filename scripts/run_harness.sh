@@ -673,6 +673,9 @@ EOM
     ;;
 esac
 
+announce "🧹 Deleting harness pod ${_pod_name} in namespace ${harness_namespace}..."
+${control_kubectl} delete pod "${_pod_name}" -n "${harness_namespace}" --ignore-not-found
+
 announce "✅
   Experiment ID is ${_uid}.
   All workloads completed (${_repeat} run(s) per workload).

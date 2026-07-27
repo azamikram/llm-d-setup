@@ -144,24 +144,22 @@ def main():
     # Parse stage timings
     stage_timings = parse_log_for_timings(results_dir)
     
-    if stage_timings:
-        stages = sorted(stage_timings.keys())
-        first_stage = stages[0]
-        last_stage = stages[-1]
+    if not stage_timings:
+        print(f"❌ Error: Could not parse workload stage start/end timings from logs in '{results_dir}'. Harness may have crashed before execution.", file=sys.stderr)
+        sys.exit(1)
         
-        start_time = stage_timings[first_stage].get("start")
-        end_time = stage_timings[last_stage].get("end")
-        if not end_time:
-            end_time = stage_timings[last_stage].get("start") + 1800 # fallback
-    else:
-        # Fallback to folder name
-        dir_name = os.path.basename(os.path.normpath(results_dir))
-        if re.match(r'^\d{10}$', dir_name):
-            start_time = int(dir_name)
-            end_time = start_time + 3600 # +1 hour fallback
-        else:
-            start_time = int(os.path.getmtime(results_dir)) - 3600
-            end_time = start_time + 3600
+    stages = sorted(stage_timings.keys())
+    first_stage = stages[0]
+    last_stage = stages[-1]
+    
+    start_time = stage_timings[first_stage].get("start")
+    end_time = stage_timings[last_stage].get("end")
+    if not start_time:
+        print(f"❌ Error: Missing stage start timestamp in '{results_dir}'.", file=sys.stderr)
+        sys.exit(1)
+    if not end_time:
+        print(f"❌ Error: Missing stage end timestamp in '{results_dir}'. Workload may have aborted early.", file=sys.stderr)
+        sys.exit(1)
 
     window = int(end_time - start_time)
     eval_time = end_time + SCRAPE_INTERVAL
