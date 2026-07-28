@@ -501,7 +501,27 @@ Under ZMQ streaming, mean queue depths across all three pods converged to a bala
 
 ---
 
-## 5.6 Section Summary
+## 5.6 Idle CPU Usage and Endpoint Scalability
+
+A critical drawback of pull-based HTTP polling is its persistent resource overhead during zero-traffic idle periods. Under the HTTP polling model, the EPP router continuously executes outbound HTTP status checks while vLLM HTTP server threads continuously handle, parse, and respond to incoming `/metrics` requests—even when no user inference requests are being processed.
+
+As a result, router CPU consumption under HTTP polling scales directly as a linear function of the total number of managed model serving endpoints ($N$). This linear CPU scaling inefficiency is independently documented in the [EPP Operations Guide](https://github.com/llm-d/llm-d-router/blob/main/docs/operations.md), which notes that managing 100 model servers under HTTP polling demands approximately **7.5 CPU cores** (~75 mcores per endpoint) of idle router capacity purely to sustain status check polling loops.
+
+To quantify idle telemetry overhead, we measured mean CPU consumption across the EPP router and vLLM serving pods over a 5-minute window of complete idle serving (0 incoming requests).
+
+![Idle CPU Comparison](idle_cpu_comparison.png)
+
+*Figure 5.4: Comparison of EPP router and vLLM engine idle CPU consumption (mcores) over a 5-minute zero-traffic window.*
+
+As shown in Figure 5.4, in our 3-pod environment, HTTP polling consumes **326.15 mcores** on the EPP router (**108.71 mcores per endpoint**) and **91.48 mcores per pod** on vLLM engines while idling. 
+
+In contrast, ZMQ streaming operates in a completely event-driven manner. When no GPU iterations are executing, vLLM's `ZmqStatLogger` thread remains dormant and emits zero network packets, eliminating unnecessary socket I/O and HTTP request handling. Under ZMQ streaming, total EPP router idle CPU drops to **13.18 mcores** (**4.39 mcores per endpoint**)—a **95.96% reduction** (24.7x efficiency gain). Simultaneously, vLLM idle CPU per pod falls to **17.36 mcores**—an **81.02% reduction** (5.27x efficiency gain).
+
+By eliminating continuous polling checks, ZMQ streaming ensures that router and engine CPU overhead scales dynamically with actual inference workload rather than statically with endpoint count.
+
+---
+
+## 5.7 Section Summary
 
 The empirical evaluation demonstrates that telemetry transport protocol design directly impacts cluster load distribution and tail request latency:
 
@@ -509,6 +529,7 @@ The empirical evaluation demonstrates that telemetry transport protocol design d
 2.  **Mitigation of Chunked Herding**: By emitting updates instantly upon step completion, ZMQ delivers queue state to the router 48 ms faster than 50 ms polling ticks during high-rate bursts. This enables EPP to detect pod saturation sooner, cutting herding blocks shorter and reducing cluster queue imbalance by 35.0%.
 3.  **Tail Latency and Throughput Gains**: Preventing extreme queue accumulation on individual pods reduces pre-execution queue wait times, improving P99 TTFT by **16.20%**, P99 End-to-End Latency by **15.18%**, and overall token throughput by **18.44%**.
 4.  **Router Resource Efficiency**: Streaming binary `msgpack` frames over persistent TCP connections reduces EPP router CPU overhead by **64.51%** and lowers EPP decision latency P90 by **11.58%**.
+5.  **Drastic Idle CPU Reduction**: Eliminates constant polling overhead during zero-traffic idle periods, reducing idle EPP router CPU by **95.96%** (from 108.71 mcores/endpoint down to 4.39 mcores/endpoint) and idle vLLM CPU per pod by **81.02%** (from 91.48 mcores down to 17.36 mcores).
 
 ---
 
@@ -524,8 +545,10 @@ Empirical evaluation across a multi-pod cluster running `Qwen3-32B` under a 300 
 *   **Reduced Tail Latency**: Time to First Token (TTFT) P99 improved by **16.20%** (from 54.92s to 46.02s) and End-to-End P99 latency improved by **15.18%**.
 *   **Increased System Throughput**: Overall cluster token throughput rose by **18.44%** (from 31,177 to 36,925 tokens/s).
 *   **Improved Cluster Load Balancing**: Delivering queue state updates 48 ms faster during burst arrival cut initial routing herds shorter, reducing cluster queue depth imbalance by **35.0%**.
-*   **Lower Router Overhead**: Streaming binary msgpack frames over persistent sockets reduced EPP router CPU consumption by **64.51%** and lowered P90 scheduling decision latency by **11.58%**.
+*   **Lower Router Overhead**: Streaming binary msgpack frames over persistent sockets reduced active EPP router CPU consumption by **64.51%** and lowered P90 scheduling decision latency by **11.58%**.
+*   **Drastic Idle CPU Reduction**: Reduced idle EPP router CPU overhead by **95.96%** (from 108.71 to 4.39 mcores per endpoint) and idle vLLM CPU per pod by **81.02%** (from 91.48 to 17.36 mcores), eliminating constant polling work during zero-traffic periods.
 
 Our technical comparison also demonstrated that ZMQ outperforms gRPC streaming for telemetry collection by avoiding HTTP/2 flow-control backpressure and achieving lower inter-arrival update delays across high message frequencies.
 
 In conclusion, transitioning from pull-based polling to event-driven, coalesced push streaming eliminates telemetry transport bottlenecks, prevents runaway herding, and maximizes resource utilization in high-performance LLM inference infrastructure.
+
