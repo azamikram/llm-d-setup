@@ -51,7 +51,7 @@ spec:
         - --otlp-traces-endpoint=http://otel-collector:4317
         - --collect-detailed-traces=all
         - --enable-zmq-metrics
-        - --zmq-metrics-port=5556
+        - --zmq-metrics-endpoint=tcp://*:5556
         command:
         - vllm
         - serve
