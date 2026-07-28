@@ -1,16 +1,36 @@
 #!/usr/bin/env bash
+set -euo pipefail
+
+USE_ZMQ="false"
+INTERVALS="50"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --zmq)
+      USE_ZMQ="true"
+      shift
+      ;;
+    --intervals)
+      INTERVALS="$2"
+      shift 2
+      ;;
+    *)
+      echo "Unknown option: $1"
+      echo "Usage: $0 [--zmq] [--intervals <list>]"
+      exit 1
+      ;;
+  esac
+done
+
+if [ "$USE_ZMQ" = "true" ]; then
+  BASE_CONFIG="configs/epp/values-zmq-metrics.yaml"
+else
+  BASE_CONFIG="configs/epp/values-metric_refresh.yaml"
+fi
 
 python3 run_interval_sweep.py \
-    --base-epp-config configs/epp/values-metric_refresh.yaml \
+    --base-epp-config "$BASE_CONFIG" \
     --workload-config configs/workloads/spike_shared_prefix.yaml \
     --namespace refresh-ns \
     --capture-epp-logs \
-    --intervals 6,12,25,50,100,200,400,800
-
-# For ZMQ metrics, the interval is only used for naming the directory
-python3 run_interval_sweep.py \
-    --base-epp-config configs/epp/values-zmq-metrics.yaml \
-    --workload-config configs/workloads/spike_shared_prefix.yaml \
-    --namespace refresh-ns \
-    --capture-epp-logs \
-    --intervals 50
+    --intervals "$INTERVALS"
