@@ -1,3 +1,24 @@
+#!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_epp_routing_scores.py
+DESCRIPTION: Plots EPP load balancer score function timeseries (prefix ratio, cost
+             score, total score), with optional request size threshold splitting.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/routing_analysis.json: Detailed log of EPP scoring decisions per request.
+  - <run_dir>/per_request_lifecycle_metrics.json: Request lifecycle & prompt token lengths.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_epp_routing_scores.py <run_dir> [--split-threshold N] [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Relative Benchmark Time (sec)
+  - Y-Axis: Score Component Value (0.0 to 1.0)
+  - Details: Breaks down scoring functions across pods; allows threshold splitting into
+             Short (<N tokens) and Long (>=N tokens) workloads.
+===============================================================================
+"""
 import re
 import matplotlib
 matplotlib.use("Agg")

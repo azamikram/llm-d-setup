@@ -36,9 +36,14 @@ echo "Running prefill throughput benchmark: usecase '$USECASE_NAME' (Label: $LAB
 # Ensure vLLM metrics scraping is enabled in namespace
 kubectl apply -f configs/infrastructure/vllm-podmonitoring.yaml -n prefill-throughput-ns 2>/dev/null || true
 
-bash scripts/run_usecase.sh \
+RUN_OUTPUT=$(bash scripts/run_usecase.sh \
     -b default \
     -u "$USECASE_NAME" \
     -w configs/workloads/code_generation_k.yaml \
     -n prefill-throughput-ns \
-    -l
+    -l | tee /dev/tty)
+
+RUN_DIR=$(echo "$RUN_OUTPUT" | grep -oP 'Saved lifecycle metrics to \K\S+' | head -n1 || echo "")
+if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
+    python3 generate_plots.py --run-dir "$RUN_DIR" --plots throughput latency epp scoring
+fi

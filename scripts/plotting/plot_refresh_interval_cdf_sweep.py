@@ -1,3 +1,22 @@
+#!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_refresh_interval_cdf_sweep.py
+DESCRIPTION: Plots empirical CDF curves comparing EPP metric refresh interval latencies
+             across sweep directories.
+
+REQUIRED INPUT DATA:
+  - <sweep_dir>/<run_subdir>/epp.log: EPP JSON log files for each sweep iteration.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_refresh_interval_cdf_sweep.py <sweep_dir> [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Refresh Interval (milliseconds)
+  - Y-Axis: Cumulative Distribution Probability (0.0 to 1.0)
+  - Details: Extracts refresh timestamp deltas per pod endpoint and plots comparative CDFs.
+===============================================================================
+"""
 import argparse
 import os
 import json

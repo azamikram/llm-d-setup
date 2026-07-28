@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_throughput_latency_sweep.py
+DESCRIPTION: Plots a 2x3 throughput vs latency grid (TTFT / E2E vs request rate /
+             token throughput) for sweep comparisons.
+
+REQUIRED INPUT DATA:
+  - <sweep_dir>/<run_subdir>/extract_poisson.csv: CSV files for each sweep iteration.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_throughput_latency_sweep.py <sweep_dir> [--metric ttft|e2e] [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Request Rate / Token Throughput
+  - Y-Axis: Latency Percentiles (P50, P90, P99)
+  - Details: Formats 2x3 grid subplots comparing throughput-latency trade-offs.
+===============================================================================
+"""
 import argparse
 import os
 import sys

@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_metric_timeseries.py
+DESCRIPTION: Queries Prometheus for continuous metric timeseries (CPU, GPU, Memory,
+             KV cache usage, request concurrency) and plots timeseries per pod.
+
+REQUIRED INPUT DATA:
+  - Prometheus server connection OR local cached JSON query results in <run_dir>.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_metric_timeseries.py <run_dir> [--metric METRIC_NAME] [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Benchmark Relative Time (sec)
+  - Y-Axis: Metric Value (Percentage, Megabytes, Request Count)
+  - Details: Queries Prometheus vector API with range queries scoped to harness timing.
+===============================================================================
+"""
 import argparse
 import json
 import os

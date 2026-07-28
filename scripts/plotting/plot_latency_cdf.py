@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_latency_cdf.py
+DESCRIPTION: Plots Cumulative Distribution Functions (CDFs) for TTFT and E2E latency,
+             supporting single-run and comparative multi-run overlays.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/per_request_lifecycle_metrics.json: Per-request latencies & token counts.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_latency_cdf.py <run_dir_a> [<run_dir_b> ...] [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Latency (milliseconds / seconds)
+  - Y-Axis: Cumulative Probability (0.0 to 1.0)
+  - Details: Computes empirical CDFs with percentile markers (P50, P90, P99).
+===============================================================================
+"""
 import argparse
 import json
 import sys
@@ -190,15 +208,17 @@ def main():
     )
     parser.add_argument(
         "json_a",
-        help="Path to the per_request_lifecycle_metrics.json for Run A."
+        help="Path to per_request_lifecycle_metrics.json or run directory for Run A."
     )
     parser.add_argument(
         "output_png",
-        help="Path to save the overall output PNG."
+        nargs="?",
+        default=None,
+        help="Optional path to save the overall output PNG."
     )
     parser.add_argument(
         "--json-b",
-        help="Optional path to the per_request_lifecycle_metrics.json for Run B (enables comparative dual-plot)."
+        help="Optional path to per_request_lifecycle_metrics.json or run directory for Run B."
     )
     parser.add_argument(
         "--label-a",
@@ -214,7 +234,7 @@ def main():
         "-t", "--threshold", "--split-threshold",
         type=int,
         default=None,
-        help="Optional prompt token threshold to split Short/Long requests. If omitted, data is combined without splitting."
+        help="Optional prompt token threshold to split Short/Long requests."
     )
     parser.add_argument(
         "--no-split",
@@ -225,8 +245,16 @@ def main():
     args = parser.parse_args()
 
     json_a = args.json_a
+    if os.path.isdir(json_a):
+        output_png = args.output_png or os.path.join(json_a, "latency_cdf.png")
+        json_a = os.path.join(json_a, "per_request_lifecycle_metrics.json")
+    else:
+        output_png = args.output_png or "latency_cdf.png"
+
     json_b = args.json_b
-    output_png = args.output_png
+    if json_b and os.path.isdir(json_b):
+        json_b = os.path.join(json_b, "per_request_lifecycle_metrics.json")
+
     label_a = args.label_a
     label_b = args.label_b
     threshold = args.threshold
@@ -235,8 +263,8 @@ def main():
     is_dual = json_b is not None
 
     if not os.path.exists(json_a):
-        print(f"❌ ERROR: Run A file does not exist: '{json_a}'", file=sys.stderr)
-        sys.exit(1)
+        print(f"⚠️ Warning: Run A metrics file does not exist: '{json_a}'. Skipping CDF plot.", file=sys.stderr)
+        return
     if is_dual and not os.path.exists(json_b):
         print(f"❌ ERROR: Run B file does not exist: '{json_b}'", file=sys.stderr)
         sys.exit(1)

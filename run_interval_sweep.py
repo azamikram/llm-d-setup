@@ -70,12 +70,9 @@ def main():
     if args.project:
         print(f"   GCP Project:      {args.project}")
     print(f"   Sweep Output Dir: {sweep_output_dir}")
-    if args.dry_run:
-        print("   *** DRY RUN MODE ***")
     print("==================================================================")
     
-    if not args.dry_run:
-        os.makedirs(sweep_output_dir, exist_ok=True)
+    os.makedirs(sweep_output_dir, exist_ok=True)
         
     results_dirs = {}
     
@@ -92,9 +89,8 @@ def main():
         interval_target_dir = os.path.join(sweep_output_dir, f"interval_{interval}")
         
         print(f"\n⚙️ Preparing configuration for interval {interval}ms...")
-        if not args.dry_run:
-            generate_dynamic_epp_values(base_epp_abs, interval, temp_epp_filename)
-            print(f"   Created temp values file: {temp_epp_filename}")
+        generate_dynamic_epp_values(base_epp_abs, interval, temp_epp_filename)
+        print(f"   Created temp values file: {temp_epp_filename}")
             
         print(f"▶️ Running experiment for interval {interval}ms...")
         success = common.run_benchmark(
@@ -108,70 +104,24 @@ def main():
             experiment_id=experiment_id,
             project=args.project,
             capture_epp_logs=args.capture_epp_logs,
-            dry_run=args.dry_run
+            dry_run=False
         )
         
-        if not success and not args.dry_run:
+        if not success:
             print(f"❌ Error: Experiment for interval {interval}ms failed.", file=sys.stderr)
             if os.path.exists(temp_epp_filename):
                 os.remove(temp_epp_filename)
             sys.exit(1)
             
-        if not args.dry_run:
-            results_dirs[interval] = interval_target_dir
+        results_dirs[interval] = interval_target_dir
             
         if os.path.exists(temp_epp_filename):
             os.remove(temp_epp_filename)
             
-        if interval != intervals[-1] and not args.dry_run:
+        if interval != intervals[-1]:
             print(f"   Waiting {args.settle_time}s for GKE state to settle...")
             time.sleep(args.settle_time)
-                
-    if args.dry_run:
-        print("\n📊 [DRY-RUN] Sweep complete. Would run plotting/reporting step.")
-        return
-        
-    print("\n📊 Generating sweep summary plots & tables...")
-    plot_cmd = [
-        "python3", "scripts/plotting/plot_sweep_results.py",
-        "--sweep-dir", sweep_output_dir,
-        "--output", os.path.join(sweep_output_dir, "sweep_metrics.png")
-    ]
-    try:
-        subprocess.run(plot_cmd, cwd=setup_dir, check=True)
-        print(f"✅ Comparative plot saved: {os.path.join(sweep_output_dir, 'sweep_metrics.png')}")
-    except subprocess.CalledProcessError as e:
-        print(f"⚠️ Warning: Failed to generate sweep comparative plot: {e}", file=sys.stderr)
-        
-    # Generate 2x3 throughput-latency plots (E2E and TTFT)
-    try:
-        print("📊 Generating 2x3 E2E throughput-latency sweep plot...")
-        subprocess.run([
-            "python3", "scripts/plotting/plot_throughput_latency_sweep.py",
-            "--sweep-dir", sweep_output_dir,
-            "--latency-metric", "E2E"
-        ], cwd=setup_dir, check=True)
-        
-        print("📊 Generating 2x3 TTFT throughput-latency sweep plot...")
-        subprocess.run([
-            "python3", "scripts/plotting/plot_throughput_latency_sweep.py",
-            "--sweep-dir", sweep_output_dir,
-            "--latency-metric", "TTFT"
-        ], cwd=setup_dir, check=True)
-    except subprocess.CalledProcessError as e:
-        print(f"⚠️ Warning: Failed to generate throughput-latency sweep plots: {e}", file=sys.stderr)
-        
-    # Generate EPP metrics refresh interval CDF comparison plot (if logs captured)
-    if args.capture_epp_logs:
-        try:
-            print("\n📊 Generating EPP metrics refresh interval CDF comparison sweep plot...")
-            subprocess.run([
-                "python3", "scripts/plotting/plot_refresh_interval_cdf_sweep.py",
-                "--sweep-dir", sweep_output_dir
-            ], cwd=setup_dir, check=True)
-        except subprocess.CalledProcessError as e:
-            print(f"⚠️ Warning: Failed to generate EPP metrics refresh interval CDF sweep plot: {e}", file=sys.stderr)
-        
+
     print("==================================================================")
     print("✅ ALL INTERVAL SWEEP RUNS COMPLETED SUCCESSFULLY!")
     print(f"   Results Saved In: {sweep_output_dir}")

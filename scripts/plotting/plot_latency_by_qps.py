@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_latency_by_qps.py
+DESCRIPTION: Plots TTFT and E2E latency percentiles across QPS/concurrency levels
+             for load ladder experiments.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/extract_poisson.csv: CSV containing per-stage QPS, TTFT, and E2E metrics.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_latency_by_qps.py <run_dir_a> [<run_dir_b> ...] [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Target QPS / Concurrency Level
+  - Y-Axis: Latency (milliseconds / seconds)
+  - Details: Plots P50, P90, and P99 latency trends across load step-increases.
+===============================================================================
+"""
 import csv
 import sys
 import os
@@ -252,18 +270,33 @@ def plot_cpu_comparison(stages_a, stages_b, x_a, x_b, label_a, label_b, output_p
 
 def main():
     parser = argparse.ArgumentParser(description="Compare metrics from two runs vs QPS.")
-    parser.add_argument("ladder_csv_a", help="Path to extracted_ladder_metrics.csv for Run A")
-    parser.add_argument("ladder_csv_b", help="Path to extracted_ladder_metrics.csv for Run B")
-    parser.add_argument("output_base_path", help="Base path for output plots (e.g. results/detailed.png)")
+    parser.add_argument("ladder_csv_a", help="Path to extract_poisson.csv or run directory for Run A")
+    parser.add_argument("ladder_csv_b", nargs="?", default=None, help="Optional path to extract_poisson.csv or run directory for Run B")
+    parser.add_argument("output_base_path", nargs="?", default=None, help="Base path for output plots (e.g. results/detailed.png)")
     parser.add_argument("label_a", nargs="?", default="Run A", help="Label for Run A")
     parser.add_argument("label_b", nargs="?", default="Run B", help="Label for Run B")
     parser.add_argument("--epp-csv-a", help="Path to extracted_epp_metrics.csv for Run A (optional)")
     parser.add_argument("--epp-csv-b", help="Path to extracted_epp_metrics.csv for Run B (optional)")
     
     args = parser.parse_args()
+
+    csv_a = args.ladder_csv_a
+    if os.path.isdir(csv_a):
+        output_base_path = args.output_base_path or os.path.join(csv_a, "latency_by_qps.png")
+        csv_a = os.path.join(csv_a, "extract_poisson.csv")
+    else:
+        output_base_path = args.output_base_path or "latency_by_qps.png"
+
+    if not os.path.exists(csv_a):
+        print(f"⚠️ Warning: CSV file '{csv_a}' not found. Skipping latency by QPS plot.", file=sys.stderr)
+        return
+
+    csv_b = args.ladder_csv_b
+    if csv_b and os.path.isdir(csv_b):
+        csv_b = os.path.join(csv_b, "extract_poisson.csv")
     
-    data_ladder_a = read_csv(args.ladder_csv_a)
-    data_ladder_b = read_csv(args.ladder_csv_b)
+    data_ladder_a = read_csv(csv_a)
+    data_ladder_b = read_csv(csv_b) if (csv_b and os.path.exists(csv_b)) else []
     
     data_epp_a = read_csv(args.epp_csv_a) if args.epp_csv_a else []
     data_epp_b = read_csv(args.epp_csv_b) if args.epp_csv_b else []

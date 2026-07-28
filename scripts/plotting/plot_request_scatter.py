@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_request_scatter.py
+DESCRIPTION: Generates scatter plots of TTFT vs prompt token length and E2E latency
+             vs output token length per request.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/per_request_lifecycle_metrics.json: Per-request latencies & token lengths.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_request_scatter.py <run_dir_a> [<run_dir_b> ...] [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Prompt Token Count / Output Token Count
+  - Y-Axis: TTFT (ms) / E2E Latency (sec)
+  - Details: Plots request points with optional run-A vs run-B color coding.
+===============================================================================
+"""
 import json
 import sys
 import os
@@ -99,23 +117,25 @@ def main():
                 print(f"❌ ERROR: The JSON file for Run B does not exist at:\n   '{sys.argv[2]}'\n   Please ensure you passed the full 'inference-perf_*' subdirectory path for Run B!", file=sys.stderr)
                 sys.exit(1)
             
-    if is_dual:
-        if len(sys.argv) < 4:
-            print("Usage (Dual): python3 plot_scatter_requests.py <json_a> <json_b> <output_png> [label_a] [label_b]", file=sys.stderr)
-            sys.exit(1)
-        json_a = sys.argv[1]
-        json_b = sys.argv[2]
-        output_png = sys.argv[3]
-        label_a = sys.argv[4] if len(sys.argv) > 4 else "Run A"
-        label_b = sys.argv[5] if len(sys.argv) > 5 else "Run B"
+    if len(sys.argv) < 2:
+        print("Usage: python3 plot_request_scatter.py <run_dir_or_json_a> [output_png]", file=sys.stderr)
+        sys.exit(1)
+        
+    input_path = sys.argv[1]
+    if os.path.isdir(input_path):
+        json_a = os.path.join(input_path, "per_request_lifecycle_metrics.json")
+        output_png = sys.argv[2] if len(sys.argv) > 2 else os.path.join(input_path, "request_scatter.png")
     else:
-        if len(sys.argv) < 3:
-            print("Usage (Single): python3 plot_scatter_requests.py <json_a> <output_png> [label_a]", file=sys.stderr)
-            sys.exit(1)
-        json_a = sys.argv[1]
-        json_b = None
-        output_png = sys.argv[2]
-        label_a = sys.argv[3] if len(sys.argv) > 3 else "Run A"
+        json_a = input_path
+        output_png = sys.argv[2] if len(sys.argv) > 2 else "request_scatter.png"
+        
+    json_b = None
+    label_a = "Run A"
+    label_b = "Run B"
+    
+    if not os.path.exists(json_a):
+        print(f"⚠️ Warning: Request metrics file '{json_a}' not found. Skipping scatter plot.", file=sys.stderr)
+        return
         
     # Generate Scatter Plot
     plt.figure(figsize=(12, 7))

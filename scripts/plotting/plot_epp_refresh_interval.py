@@ -1,4 +1,24 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_epp_refresh_interval.py
+DESCRIPTION: Generates refresh interval distribution histograms and timeline plots
+             for EPP pod metric updates.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/epp.log: EPP JSON logs containing 'Refreshed metrics' events.
+  - <run_dir>/harness.log: Optional harness log to align zero-second timestamp.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_epp_refresh_interval.py <run_dir_or_epp_log> [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Relative Benchmark Time (sec) / Refresh Interval Delta (ms)
+  - Y-Axis: Refresh Interval (ms) / Frequency Count
+  - Details: Computes time deltas (ts[i] - ts[i-1]) per pod endpoint to measure
+             EPP polling stability and jitter.
+===============================================================================
+"""
 import json
 import os
 import sys
@@ -13,9 +33,11 @@ import datetime
 import calendar
 
 def plot_refresh_interval(log_path, output_path=None):
+    if os.path.isdir(log_path):
+        log_path = os.path.join(log_path, "epp.log")
     if not os.path.exists(log_path):
         print(f"Error: File not found: {log_path}", file=sys.stderr)
-        sys.exit(1)
+        return
         
     print(f"Reading EPP logs from: {log_path}...")
     

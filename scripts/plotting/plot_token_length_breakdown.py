@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_token_length_breakdown.py
+DESCRIPTION: Plots prompt token and output token length distributions and histograms
+             for benchmark workloads.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/per_request_lifecycle_metrics.json OR extract_poisson.csv: Token length counts.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_token_length_breakdown.py <run_dir> [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Token Length (Count)
+  - Y-Axis: Request Frequency / Percentage
+  - Details: Plots prompt vs completion token length histograms and distributions.
+===============================================================================
+"""
 import csv
 import sys
 import os
@@ -41,16 +59,21 @@ def get_system_prompt_len(results_dir):
 
 def main():
     import re
-    if len(sys.argv) < 3:
-        print("Usage: python3 plot_stacked_len.py <csv_path> <output_png>", file=sys.stderr)
+    if len(sys.argv) < 2:
+        print("Usage: python3 plot_token_length_breakdown.py <run_dir_or_csv> [output_png]", file=sys.stderr)
         sys.exit(1)
         
-    csv_path = sys.argv[1]
-    output_png = sys.argv[2]
+    input_path = sys.argv[1]
+    if os.path.isdir(input_path):
+        csv_path = os.path.join(input_path, "extract_poisson.csv")
+        output_png = sys.argv[2] if len(sys.argv) > 2 else os.path.join(input_path, "token_length_breakdown.png")
+    else:
+        csv_path = input_path
+        output_png = sys.argv[2] if len(sys.argv) > 2 else "token_length_breakdown.png"
     
     if not os.path.exists(csv_path):
-        print(f"Error: File '{csv_path}' not found.", file=sys.stderr)
-        sys.exit(1)
+        print(f"⚠️ Warning: CSV file '{csv_path}' not found. Skipping token length breakdown plot.", file=sys.stderr)
+        return
         
     data = read_csv(csv_path)
     results_dir = os.path.dirname(csv_path)

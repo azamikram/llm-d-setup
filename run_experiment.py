@@ -127,42 +127,14 @@ def main():
         print(f"❌ Error: Experiment B ({args.usecase_b}) failed.", file=sys.stderr)
         sys.exit(1)
 
-    # 3. Validation (if not dry-run)
     if args.dry_run:
-        print("\n📊 [DRY-RUN] Would execute comparison pipeline.")
+        print("\n📊 [DRY-RUN] Dual experiment complete.")
         return
 
-    # Check that paths exist
-    if not os.path.exists(path_a):
-         print(f"❌ Error: Could not find the run directory: {path_a}", file=sys.stderr)
-         sys.exit(1)
-    if not os.path.exists(path_b):
-         print(f"❌ Error: Could not find the run directory: {path_b}", file=sys.stderr)
-         sys.exit(1)
-
-    # 4. Run Comparison
-    print("\n📊 Running comparison pipeline...")
-    compare_cmd = [
-        "/usr/bin/env", "bash", "scripts/compare_runs.sh",
-        path_a, path_b,
-        "-o", comp_root,
-        "--label-a", label_a,
-        "--label-b", label_b
-    ]
-    if args.no_split:
-        compare_cmd.append("--no-split")
-    
-    try:
-        subprocess.run(compare_cmd, cwd=setup_dir, check=True)
-    except subprocess.CalledProcessError as e:
-        print(f"❌ Error: Comparison pipeline failed: {e}", file=sys.stderr)
-        sys.exit(1)
-
     print("\n==================================================================")
-    print(f"✅ ALL EXPERIMENTS AND COMPARISONS COMPLETED SUCCESSFULLY!")
-    print(f"   Comparison Root:  {comp_root}")
-    print(f"   Figures Saved In: {comp_root}/figures/")
-    print(f"   Text Table Saved: {comp_root}/compare.log")
+    print(f"✅ DUAL BENCHMARK RUNS COMPLETED SUCCESSFULLY!")
+    print(f"   Run A Output Path: {path_a}")
+    print(f"   Run B Output Path: {path_b}")
     print("==================================================================")
 
 if __name__ == "__main__":

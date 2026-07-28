@@ -4,6 +4,8 @@ This project is a performance evaluation testbed for comparing different schedul
 
 It automates configuring EPP (Endpoint Picker Pod), launching workloads, collecting metrics from client-side and Google Managed Prometheus (GMP), and generating comparative reports.
 
+_Note:_ I updated the plotting scripts the whole pipeline to generate plots after an experiment. However, I have not tested the new structure for `exp/score_exp.sh` and `exp/refresh_exp.sh`. They might need a bit of tweaking to generate all the needed plots.
+
 ---
 
 ## Directory Structure
@@ -13,7 +15,11 @@ The project is organized as follows:
 ```
 llm-d-setup/
 ├── README.md                       # This file
+├── README_PLOTTING.md              # Plotting framework and usage guide
+├── README_METRICS.md               # Telemetry math and performance guide
 ├── run_experiment.py               # Main Python orchestrator (runs full A/B test)
+├── generate_plots.py               # Central plotting orchestrator script
+├── exp/                            # Experiment execution scripts
 ├── configs/                        # All configurations
 │   ├── workloads/                  # Workload definitions (Poisson/bimodal load)
 │   │   ├── bimodal.yaml            # Standard mix of short/long requests
@@ -34,9 +40,14 @@ llm-d-setup/
     │   ├── extract_epp.py          # Pulls EPP metrics from GKE Prometheus
     │   └── extract_poisson.py      # Pulls client-side latencies and basic GMP
     └── plotting/                   # Python plotting and math libraries
-        ├── generate_comparison_table.py
+        ├── AGENTS.md               # Agent guidelines for plotting scripts
+        ├── README.md               # Detailed plotting script specifications
+        ├── plot_epp_backend_state_updates.py
+        ├── plot_epp_refresh_interval.py
+        ├── plot_epp_routing_scores.py
         ├── plot_latency_cdf.py
         ├── plot_latency_by_qps.py
+        ├── plot_prefill_throughput_and_inflight.py
         ├── plot_request_scatter.py
         └── plot_token_length_breakdown.py
 ```

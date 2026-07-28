@@ -407,26 +407,10 @@ if [ -d "$RUN_FOLDER" ]; then
     echo "   Running analyze_epp_logs.py..."
     python3 "$WORKSPACE_ROOT/scripts/analyze_epp_logs.py" "$RUN_FOLDER/epp.log" --output-dir "$RUN_FOLDER" > "$RUN_FOLDER/analyze_epp_logs.log" 2>&1
     echo "✅ EPP routing analysis successfully saved to: $RUN_FOLDER/routing_analysis.txt"
-    echo "   Running plot_epp_refresh_interval.py..."
-    python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refresh_interval.py" "$RUN_FOLDER/epp.log"
-    echo "   Running plot_epp_refreshed_metrics.py..."
-    python3 "$WORKSPACE_ROOT/scripts/plotting/plot_epp_refreshed_metrics.py" "$RUN_FOLDER/epp.log"
-    echo "   Running plot_scorers_split.py..."
-    python3 "$WORKSPACE_ROOT/scripts/plotting/plot_scorers_split.py" "$RUN_FOLDER"
   fi
 else
   echo "❌ Error: Run folder does not exist: $RUN_FOLDER"
   exit 1
-fi
-
-# 5. Automatically Generate Timeseries Plots
-if [ -n "$PROJECT" ] && [ -d "$RUN_FOLDER" ]; then
-  echo "=================================================================="
-  echo "📈 GENERATING TIMESERIES PLOTS"
-  echo "=================================================================="
-  echo "   Running generate_all_timeseries.py..."
-  python3 "$WORKSPACE_ROOT/scripts/plotting/generate_all_timeseries.py" "$RUN_FOLDER" --project "$PROJECT" --namespace "$NAMESPACE"
-  echo "✅ Timeseries plots successfully generated!"
 fi
 
 echo "[5/5] Complete! Results are saved in local directory: $OUTPUT_DIR"

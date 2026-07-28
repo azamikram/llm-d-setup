@@ -1,4 +1,21 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: stitch_timeseries.py
+DESCRIPTION: Combines metrics across multi-stage experiment runs into a single
+             unified timeseries visualization.
+
+REQUIRED INPUT DATA:
+  - <run_dir>/harness.log: Stage timing and execution timestamps across stages.
+
+CLI USAGE:
+  python3 scripts/plotting/stitch_timeseries.py <run_dir> [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - Category: Helper / Stitching Utility
+  - Details: Stitches separate stage metric windows into a continuous time axis.
+===============================================================================
+"""
 import argparse
 import os
 import sys

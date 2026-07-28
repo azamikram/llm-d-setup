@@ -1,4 +1,22 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: plot_sweep_results.py
+DESCRIPTION: Generates comparative bar charts and summary tables across multi-run
+             parameter sweep directories.
+
+REQUIRED INPUT DATA:
+  - <sweep_dir>/<run_subdir>/extract_poisson.csv: CSV files for each sweep iteration.
+
+CLI USAGE:
+  python3 scripts/plotting/plot_sweep_results.py <sweep_dir> [--output-dir OUT_DIR]
+
+TECHNICAL DETAILS:
+  - X-Axis: Sweep Parameter (e.g. Refresh Interval, Concurrency, QPS)
+  - Y-Axis: TTFT, E2E Latency, Token Throughput, Error Rate
+  - Details: Compares metric trends across sweep runs and outputs summary tables.
+===============================================================================
+"""
 import argparse
 import os
 import sys

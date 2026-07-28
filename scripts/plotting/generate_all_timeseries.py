@@ -1,4 +1,21 @@
 #!/usr/bin/env python3
+"""
+===============================================================================
+SCRIPT NAME: generate_all_timeseries.py
+DESCRIPTION: Batch orchestrator script that generates all standard Prometheus metric
+             timeseries plots for a given experiment run folder.
+
+REQUIRED INPUT DATA:
+  - Prometheus server connection OR cached metric JSONs in <run_dir>.
+
+CLI USAGE:
+  python3 scripts/plotting/generate_all_timeseries.py <run_dir> [--project PROJECT] [--namespace NAMESPACE]
+
+TECHNICAL DETAILS:
+  - Category: Helper / Batch Wrapper
+  - Details: Dispatches plot_metric_timeseries.py across standard metric configurations.
+===============================================================================
+"""
 import argparse
 import os
 import sys
