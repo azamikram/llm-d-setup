@@ -43,7 +43,7 @@ RUN_OUTPUT=$(bash scripts/run_usecase.sh \
     -n prefill-throughput-ns \
     -l | tee /dev/tty)
 
-RUN_DIR=$(echo "$RUN_OUTPUT" | grep -oP 'Saved lifecycle metrics to \K\S+' | head -n1 || echo "")
+RUN_DIR=$(echo "$RUN_OUTPUT" | grep -oP 'Results are saved in local directory: \K\S+' | head -n1 || echo "")
 if [ -n "$RUN_DIR" ] && [ -d "$RUN_DIR" ]; then
     python3 generate_plots.py --run-dir "$RUN_DIR" --plots throughput latency epp scoring
 fi

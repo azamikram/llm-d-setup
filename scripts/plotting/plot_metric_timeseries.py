@@ -507,15 +507,17 @@ def main():
     print(f"Successfully retrieved {len(series_list)} series with {total_points} total data points.")
     
     # Plot
+    output_filename = f"{args.metric}_timeseries.png"
+    if args.custom_query:
+        output_filename = "custom_metric_timeseries.png"
+
     if args.output:
         output_path = args.output
-        parent_dir = os.path.dirname(os.path.abspath(output_path))
-        os.makedirs(parent_dir, exist_ok=True)
+    elif args.output_dir:
+        output_path = os.path.join(args.output_dir, output_filename)
     else:
-        output_filename = f"{args.metric}_timeseries.png"
-        if args.custom_query:
-            output_filename = "custom_metric_timeseries.png"
-        output_path = os.path.join(results_dir, output_filename)
+        output_path = os.path.join(results_dir, "plots", "timeseries", output_filename)
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
     
     # Determine if we should subtract baseline (for cumulative counters)
     subtract_baseline = (args.metric == "vllm_pod_preemptions")

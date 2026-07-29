@@ -115,6 +115,11 @@ def main():
         print(f"  • {s}")
     print("=" * 70)
     
+    SCRIPT_TO_CATEGORY = {}
+    for cat, scripts in PLOT_CATEGORIES.items():
+        for s in scripts:
+            SCRIPT_TO_CATEGORY[s] = cat
+
     failed_plots = []
     for script_name in scripts_to_run:
         script_path = os.path.join(plotting_dir, script_name)
@@ -123,16 +128,21 @@ def main():
             failed_plots.append(script_name)
             continue
             
-        print(f"\n▶ Executing: {script_name}...")
+        category = SCRIPT_TO_CATEGORY.get(script_name, "general")
+        cat_output_dir = args.output_dir if args.output_dir else os.path.join(run_dir, "plots", category)
+        os.makedirs(cat_output_dir, exist_ok=True)
+
+        print(f"\n▶ Executing: {script_name} (Category: {category} -> {cat_output_dir})...")
         
         # Handle sweep scripts expecting --sweep-dir
         if "sweep" in script_name:
             cmd = [sys.executable, script_path, "--sweep-dir", run_dir]
+            if not args.output_dir:
+                cmd.extend(["--output-dir", cat_output_dir])
         else:
             cmd = [sys.executable, script_path, run_dir]
+            cmd.extend(["--output-dir", cat_output_dir])
             
-        if args.output_dir:
-            cmd.extend(["--output-dir", args.output_dir])
         if args.project:
             cmd.extend(["--project", args.project])
         if args.namespace:

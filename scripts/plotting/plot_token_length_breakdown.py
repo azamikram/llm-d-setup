@@ -17,6 +17,7 @@ TECHNICAL DETAILS:
   - Details: Plots prompt vs completion token length histograms and distributions.
 ===============================================================================
 """
+import argparse
 import csv
 import sys
 import os
@@ -58,18 +59,25 @@ def get_system_prompt_len(results_dir):
     return 0
 
 def main():
-    import re
-    if len(sys.argv) < 2:
-        print("Usage: python3 plot_token_length_breakdown.py <run_dir_or_csv> [output_png]", file=sys.stderr)
-        sys.exit(1)
-        
-    input_path = sys.argv[1]
+    parser = argparse.ArgumentParser(description="Plot token length breakdown.")
+    parser.add_argument("input_path", help="Path to extract_poisson.csv or run directory")
+    parser.add_argument("output_png", nargs="?", default=None, help="Optional output PNG file path")
+    parser.add_argument("--output-dir", "-o", default=None, help="Optional output directory")
+    args, unknown = parser.parse_known_args()
+
+    input_path = args.input_path
+    run_dir = input_path if os.path.isdir(input_path) else os.path.dirname(input_path)
     if os.path.isdir(input_path):
         csv_path = os.path.join(input_path, "extract_poisson.csv")
-        output_png = sys.argv[2] if len(sys.argv) > 2 else os.path.join(input_path, "token_length_breakdown.png")
     else:
         csv_path = input_path
-        output_png = sys.argv[2] if len(sys.argv) > 2 else "token_length_breakdown.png"
+
+    if args.output_dir:
+        output_png = os.path.join(args.output_dir, "token_length_breakdown.png")
+    elif args.output_png:
+        output_png = args.output_png
+    else:
+        output_png = os.path.join(run_dir, "plots", "throughput", "token_length_breakdown.png")
     
     if not os.path.exists(csv_path):
         print(f"⚠️ Warning: CSV file '{csv_path}' not found. Skipping token length breakdown plot.", file=sys.stderr)

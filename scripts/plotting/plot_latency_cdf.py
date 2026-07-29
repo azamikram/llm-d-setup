@@ -241,15 +241,25 @@ def main():
         action="store_true",
         help="Disable generating Short and Long split plots; only plot the Overall latency CDF."
     )
+    parser.add_argument(
+        "--output-dir", "-o",
+        default=None,
+        help="Optional directory to save output PNG files."
+    )
 
     args = parser.parse_args()
 
     json_a = args.json_a
+    run_dir_a = json_a if os.path.isdir(json_a) else os.path.dirname(json_a)
     if os.path.isdir(json_a):
-        output_png = args.output_png or os.path.join(json_a, "latency_cdf.png")
         json_a = os.path.join(json_a, "per_request_lifecycle_metrics.json")
+
+    if args.output_dir:
+        output_png = os.path.join(args.output_dir, "latency_cdf.png")
+    elif args.output_png:
+        output_png = args.output_png
     else:
-        output_png = args.output_png or "latency_cdf.png"
+        output_png = os.path.join(run_dir_a, "plots", "latency", "latency_cdf.png")
 
     json_b = args.json_b
     if json_b and os.path.isdir(json_b):

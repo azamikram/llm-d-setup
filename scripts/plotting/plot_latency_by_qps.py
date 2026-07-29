@@ -278,14 +278,25 @@ def main():
     parser.add_argument("--epp-csv-a", help="Path to extracted_epp_metrics.csv for Run A (optional)")
     parser.add_argument("--epp-csv-b", help="Path to extracted_epp_metrics.csv for Run B (optional)")
     
+    parser.add_argument(
+        "--output-dir", "-o",
+        default=None,
+        help="Optional directory to save output PNG files."
+    )
+    
     args = parser.parse_args()
 
     csv_a = args.ladder_csv_a
+    run_dir_a = csv_a if os.path.isdir(csv_a) else os.path.dirname(csv_a)
     if os.path.isdir(csv_a):
-        output_base_path = args.output_base_path or os.path.join(csv_a, "latency_by_qps.png")
         csv_a = os.path.join(csv_a, "extract_poisson.csv")
+
+    if args.output_dir:
+        output_base_path = os.path.join(args.output_dir, "latency_by_qps.png")
+    elif args.output_base_path:
+        output_base_path = args.output_base_path
     else:
-        output_base_path = args.output_base_path or "latency_by_qps.png"
+        output_base_path = os.path.join(run_dir_a, "plots", "latency", "latency_by_qps.png")
 
     if not os.path.exists(csv_a):
         print(f"⚠️ Warning: CSV file '{csv_a}' not found. Skipping latency by QPS plot.", file=sys.stderr)

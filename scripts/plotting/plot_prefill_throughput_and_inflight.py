@@ -82,16 +82,27 @@ def main():
     parser.add_argument(
         "--output",
         default=None,
-        help="Output image filepath. Defaults to <results_dir>/prefill_throughput_and_inflight.png"
+        help="Output image filepath."
+    )
+    parser.add_argument(
+        "--output-dir", "-o",
+        default=None,
+        help="Output directory for generated plot."
     )
     args = parser.parse_args()
 
     results_dir = args.results_dir.rstrip("/")
     if not os.path.exists(results_dir):
-        print(f"Error: Directory '{results_dir}' does not exist.", file=sys.stderr)
+        print(f"Error: Directory {results_dir} does not exist", file=sys.stderr)
         sys.exit(1)
 
-    out_path = args.output or os.path.join(results_dir, "prefill_throughput_and_inflight.png")
+    if args.output:
+        out_path = args.output
+    elif args.output_dir:
+        out_path = os.path.join(args.output_dir, "prefill_throughput_and_inflight.png")
+    else:
+        out_path = os.path.join(results_dir, "plots", "throughput", "prefill_throughput_and_inflight.png")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
     epp_log_path = os.path.join(results_dir, "epp.log")
     routing_json_path = os.path.join(results_dir, "routing_analysis.json")

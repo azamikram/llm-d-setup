@@ -19,6 +19,7 @@ TECHNICAL DETAILS:
              EPP polling stability and jitter.
 ===============================================================================
 """
+import argparse
 import json
 import os
 import sys
@@ -187,18 +188,27 @@ def plot_refresh_interval(log_path, output_path=None):
         print(f"\nApplied Y-axis cap at {max(100, p99 * 1.2):.1f}ms on the plot.")
         
     if output_path is None:
-        output_dir = os.path.join(run_dir, "scoring_functions")
+        output_dir = os.path.join(run_dir, "plots", "epp")
         os.makedirs(output_dir, exist_ok=True)
         output_path = os.path.join(output_dir, "epp_refresh_interval_jitter.png")
+    elif os.path.isdir(output_path):
+        output_dir = output_path
+        os.makedirs(output_dir, exist_ok=True)
+        output_path = os.path.join(output_dir, "epp_refresh_interval_jitter.png")
+    else:
+        os.makedirs(os.path.dirname(output_path), exist_ok=True)
         
     plt.savefig(output_path, dpi=150)
     plt.close()
     print(f"📊 Successfully saved refresh interval jitter plot to: {output_path}")
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python3 plot_epp_refresh_interval.py <path_to_epp.log> [output_path]", file=sys.stderr)
-        sys.exit(1)
-        
-    out_path = sys.argv[2] if len(sys.argv) > 2 else None
-    plot_refresh_interval(sys.argv[1], out_path)
+    parser = argparse.ArgumentParser(description="Plot EPP refresh interval jitter.")
+    parser.add_argument("run_dir", help="Path to run directory or epp.log file")
+    parser.add_argument("--output-dir", "-o", default=None, help="Output directory")
+    args, unknown = parser.parse_known_args()
+    
+    target = args.run_dir
+    log_file = os.path.join(target, "epp.log") if os.path.isdir(target) else target
+    out_dir = args.output_dir if args.output_dir else (os.path.join(target, "plots", "epp") if os.path.isdir(target) else os.path.dirname(target))
+    plot_refresh_interval(log_file, out_dir)

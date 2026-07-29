@@ -50,11 +50,17 @@ parser.add_argument(
     help="Optional prompt token threshold to split requests into Short (<N) and Long (>=N). If omitted, data is combined."
 )
 
+parser.add_argument(
+    "--output-dir", "-o",
+    default=None,
+    help="Optional output directory for generated plots."
+)
+
 args = parser.parse_args()
 run_dir = args.run_dir
 split_threshold = args.split_threshold
 
-output_dir = os.path.join(run_dir, "scoring_functions")
+output_dir = args.output_dir if args.output_dir else os.path.join(run_dir, "plots", "scoring")
 os.makedirs(output_dir, exist_ok=True)
 epp_file = os.path.join(run_dir, "routing_analysis.json")
 client_file = os.path.join(run_dir, "per_request_lifecycle_metrics.json")

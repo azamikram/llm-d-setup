@@ -26,16 +26,18 @@ python3 generate_plots.py --run-dir <RUN_DIR> --plots <CATEGORIES_OR_SCRIPTS...>
 
 ## 2. Single-Run Analysis Scripts
 
-| Script | Category | Description & Primary Output |
+All figures are automatically organized under `<RUN_DIR>/plots/<CATEGORY>/`:
+
+| Script | Category | Output Location & Description |
 | :--- | :--- | :--- |
-| `scripts/plotting/plot_epp_refresh_interval.py` | `epp` | Analyzes `epp.log` to generate refresh interval distribution histograms and timeline jitter plots (`scoring_functions/epp_refresh_interval_jitter.png`). |
-| `scripts/plotting/plot_epp_backend_state_updates.py` | `epp` | Parses model server state updates from `epp.log` to plot `WaitingQueueSize`, `RunningRequestsSize`, and `KVCacheUsagePercent` over time. |
-| `scripts/plotting/plot_epp_routing_scores.py` | `scoring` | Plots EPP load balancer scoring components (`routing_analysis.json`) with optional prompt token threshold splits (`Short` vs `Long`). |
-| `scripts/plotting/plot_latency_cdf.py` | `latency` | Generates empirical CDF step curves for TTFT and E2E latency (`latency_cdf.png`). |
-| `scripts/plotting/plot_prefill_throughput_and_inflight.py` | `throughput` | Plots peak prefill token throughput and per-pod inflight request occupancy over benchmark stages (`prefill_throughput_and_inflight.png`). |
-| `scripts/plotting/plot_token_length_breakdown.py` | `throughput` | Generates stacked bar plots for system prompt, user prompt, and output token length breakdown (`token_length_breakdown.png`). |
-| `scripts/plotting/plot_metric_timeseries.py` | `timeseries` | Queries Prometheus/GMP for continuous metric timeseries (CPU, GPU, Memory, KV cache) per pod. |
-| `scripts/plotting/generate_all_timeseries.py` | `timeseries` | Batch runner that executes `plot_metric_timeseries.py` across standard metric configurations. |
+| `scripts/plotting/plot_epp_refresh_interval.py` | `epp` | `plots/epp/epp_refresh_interval_jitter.png` |
+| `scripts/plotting/plot_epp_backend_state_updates.py` | `epp` | `plots/epp/epp_refreshed_{queue_depth,running_requests,kv_cache_usage}_timeseries.png` |
+| `scripts/plotting/plot_epp_routing_scores.py` | `scoring` | `plots/scoring/{token_load_scorer_over_time,final_score_over_time}.png` & `score_statistics.txt` |
+| `scripts/plotting/plot_latency_cdf.py` | `latency` | `plots/latency/latency_cdf.png` & `plots/latency/stages/` |
+| `scripts/plotting/plot_prefill_throughput_and_inflight.py` | `throughput` | `plots/throughput/prefill_throughput_and_inflight.png` |
+| `scripts/plotting/plot_token_length_breakdown.py` | `throughput` | `plots/throughput/token_length_breakdown.png` |
+| `scripts/plotting/plot_metric_timeseries.py` | `timeseries` | `plots/timeseries/` |
+| `scripts/plotting/generate_all_timeseries.py` | `timeseries` | Batch runner that executes `plot_metric_timeseries.py` into `plots/timeseries/`. |
 
 ---
 

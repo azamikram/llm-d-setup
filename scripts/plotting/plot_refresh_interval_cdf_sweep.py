@@ -101,7 +101,8 @@ def extract_deltas_from_run(run_dir):
 def main():
     parser = argparse.ArgumentParser(description="Plot combined EPP refresh interval CDF for a sweep.")
     parser.add_argument("--sweep-dir", required=True, help="Path to the sweep output directory")
-    parser.add_argument("--output", help="Path to save the output plot (default: <sweep-dir>/epp_refresh_interval_cdf_comparison.png)")
+    parser.add_argument("--output", help="Path to save the output plot.")
+    parser.add_argument("--output-dir", "-o", default=None, help="Output directory for generated plot.")
     args = parser.parse_args()
     
     sweep_dir = args.sweep_dir
@@ -166,9 +167,14 @@ def main():
     plt.legend(loc="lower right", fontsize=10)
     plt.tight_layout()
     
-    output_path = args.output
-    if not output_path:
-        output_path = os.path.join(sweep_dir, "epp_refresh_interval_cdf_comparison.png")
+    output_filename = os.path.basename(args.output) if args.output else "epp_refresh_interval_cdf_comparison.png"
+    if args.output_dir:
+        output_path = os.path.join(args.output_dir, output_filename)
+    elif args.output and os.path.isabs(args.output):
+        output_path = args.output
+    else:
+        output_path = os.path.join(sweep_dir, "plots", "sweeps", output_filename)
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
         
     plt.savefig(output_path, dpi=150)
     plt.close()

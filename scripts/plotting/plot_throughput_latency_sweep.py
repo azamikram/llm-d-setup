@@ -81,6 +81,11 @@ def main():
         "--output",
         help="Output filename for the generated plot. If omitted, defaults to <metric>_throughput_latency_<layout>.png."
     )
+    parser.add_argument(
+        "--output-dir", "-o",
+        default=None,
+        help="Output directory for generated plot."
+    )
 
     args = parser.parse_args()
 
@@ -217,9 +222,13 @@ def main():
         pct_str = "_".join(percentiles)
         output_filename = f"{args.latency_metric.lower()}_throughput_latency_{pct_str}.png"
         
-    output_path = output_filename
-    if not os.path.isabs(output_path):
-        output_path = os.path.join(args.sweep_dir, output_path)
+    if args.output_dir:
+        output_path = os.path.join(args.output_dir, os.path.basename(output_filename))
+    elif os.path.isabs(output_filename):
+        output_path = output_filename
+    else:
+        output_path = os.path.join(args.sweep_dir, "plots", "sweeps", output_filename)
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
         
     plt.savefig(output_path, dpi=150, bbox_inches="tight")
     plt.close()

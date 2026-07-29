@@ -220,8 +220,17 @@ def main():
         default="sweep_metrics.png",
         help="Output filename for the generated summary plot."
     )
+    parser.add_argument(
+        "--output-dir", "-o",
+        default=None,
+        help="Output directory for generated sweep plots."
+    )
     
     args = parser.parse_args()
+    
+    output_dir = args.output_dir if args.output_dir else os.path.join(args.sweep_dir, "plots", "sweeps")
+    os.makedirs(output_dir, exist_ok=True)
+    args.output = os.path.join(output_dir, os.path.basename(args.output))
     
     # Find all interval directories
     pattern = os.path.join(args.sweep_dir, "interval_*")

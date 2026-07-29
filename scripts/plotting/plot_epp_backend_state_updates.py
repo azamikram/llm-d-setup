@@ -19,6 +19,7 @@ TECHNICAL DETAILS:
              KVCacheUsagePercent from EPP state refresh payloads per pod.
 ===============================================================================
 """
+import argparse
 import json
 import os
 import sys
@@ -151,7 +152,7 @@ def plot_refreshed_metrics(log_path, output_path=None):
         ("KV Cache Usage (%)", "epp_refreshed_kv_cache_usage_timeseries.png", 3, False)
     ]
 
-    output_dir = os.path.dirname(output_path) if output_path else os.path.join(run_dir, "scoring_functions")
+    output_dir = output_path if (output_path and os.path.isdir(output_path)) else (os.path.dirname(output_path) if output_path else os.path.join(run_dir, "plots", "epp"))
     os.makedirs(output_dir, exist_ok=True)
 
     for metric_title, filename, idx, integer_y in metrics_config:
@@ -196,9 +197,12 @@ def plot_refreshed_metrics(log_path, output_path=None):
         print(f"📊 Successfully saved {metric_title} plot to: {target_file}")
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python3 plot_epp_refreshed_metrics.py <path_to_epp.log> [output_path]", file=sys.stderr)
-        sys.exit(1)
-        
-    out_path = sys.argv[2] if len(sys.argv) > 2 else None
-    plot_refreshed_metrics(sys.argv[1], out_path)
+    parser = argparse.ArgumentParser(description="Plot EPP backend state updates.")
+    parser.add_argument("run_dir", help="Path to run directory or epp.log file")
+    parser.add_argument("--output-dir", "-o", default=None, help="Output directory")
+    args, unknown = parser.parse_known_args()
+    
+    target = args.run_dir
+    log_file = os.path.join(target, "epp.log") if os.path.isdir(target) else target
+    out_dir = args.output_dir if args.output_dir else (os.path.join(target, "plots", "epp") if os.path.isdir(target) else os.path.dirname(target))
+    plot_refreshed_metrics(log_file, out_dir)

@@ -40,6 +40,12 @@ def main():
         help="Kubernetes namespace where EPP/model servers are deployed."
     )
 
+    parser.add_argument(
+        "--output-dir", "-o",
+        default=None,
+        help="Optional base directory to save timeseries plots."
+    )
+
     args = parser.parse_args()
     
     results_dir = args.results_dir.rstrip("/")
@@ -47,8 +53,9 @@ def main():
         print(f"Error: Directory '{results_dir}' does not exist.", file=sys.stderr)
         sys.exit(1)
         
-    overall_dir = os.path.join(results_dir, "timeseries", "overall")
-    per_pod_dir = os.path.join(results_dir, "timeseries", "per_pod")
+    timeseries_base_dir = args.output_dir if args.output_dir else os.path.join(results_dir, "plots", "timeseries")
+    overall_dir = os.path.join(timeseries_base_dir, "overall")
+    per_pod_dir = os.path.join(timeseries_base_dir, "per_pod")
     
     os.makedirs(overall_dir, exist_ok=True)
     os.makedirs(per_pod_dir, exist_ok=True)

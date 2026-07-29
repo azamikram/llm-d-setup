@@ -56,7 +56,7 @@ All plotting scripts **MUST** enforce consistent visual formatting:
    Always call `plt.close()` or `plt.close(fig)` immediately after saving a figure to prevent Matplotlib memory accumulation during batch orchestrations.
 
 4. **Directory Auto-Creation**:
-   Ensure output directories are auto-created prior to saving figures:
+   Ensure output directories under `plots/<category>/` are auto-created prior to saving figures:
    `os.makedirs(os.path.dirname(output_path), exist_ok=True)`
 
 5. **Reuse Common Utilities**:

@@ -17,6 +17,7 @@ TECHNICAL DETAILS:
   - Details: Plots request points with optional run-A vs run-B color coding.
 ===============================================================================
 """
+import argparse
 import json
 import sys
 import os
@@ -108,27 +109,27 @@ def parse_requests_json(json_path, exclude_warmup=True):
     return total_tokens, total_times
 
 def main():
-    # Detect Single vs Dual run based on the 2nd argument ending in .json
-    is_dual = False
-    if len(sys.argv) >= 4:
-        if sys.argv[2].endswith(".json"):
-            is_dual = True
-            if not os.path.exists(sys.argv[2]):
-                print(f"❌ ERROR: The JSON file for Run B does not exist at:\n   '{sys.argv[2]}'\n   Please ensure you passed the full 'inference-perf_*' subdirectory path for Run B!", file=sys.stderr)
-                sys.exit(1)
-            
-    if len(sys.argv) < 2:
-        print("Usage: python3 plot_request_scatter.py <run_dir_or_json_a> [output_png]", file=sys.stderr)
-        sys.exit(1)
-        
-    input_path = sys.argv[1]
+    parser = argparse.ArgumentParser(description="Plot request scatter plot.")
+    parser.add_argument("input_path", help="Path to per_request_lifecycle_metrics.json or run directory")
+    parser.add_argument("output_png", nargs="?", default=None, help="Optional output PNG file path")
+    parser.add_argument("--output-dir", "-o", default=None, help="Optional output directory")
+    args, unknown = parser.parse_known_args()
+
+    input_path = args.input_path
+    run_dir = input_path if os.path.isdir(input_path) else os.path.dirname(input_path)
     if os.path.isdir(input_path):
         json_a = os.path.join(input_path, "per_request_lifecycle_metrics.json")
-        output_png = sys.argv[2] if len(sys.argv) > 2 else os.path.join(input_path, "request_scatter.png")
     else:
         json_a = input_path
-        output_png = sys.argv[2] if len(sys.argv) > 2 else "request_scatter.png"
+
+    if args.output_dir:
+        output_png = os.path.join(args.output_dir, "request_scatter.png")
+    elif args.output_png:
+        output_png = args.output_png
+    else:
+        output_png = os.path.join(run_dir, "plots", "latency", "request_scatter.png")
         
+    is_dual = False
     json_b = None
     label_a = "Run A"
     label_b = "Run B"
