@@ -3,20 +3,21 @@
 ===============================================================================
 SCRIPT NAME: plot_epp_backend_state_updates.py
 DESCRIPTION: Plots model server backend state updates (Waiting Queue Size,
-             Running Requests, KV Cache Usage %) captured by EPP over time.
+             Running Requests, KV Cache Usage %, Prefill Tokens, Batch Latency)
+             captured by EPP over time.
 
 REQUIRED INPUT DATA:
-  - <run_dir>/epp.log: EPP JSON logs containing 'Refreshed metrics' events.
+  - <run_dir>/epp.log: EPP JSON logs matching REFRESH_METRICS_LOG_MSG ("Refreshed metrics").
   - <run_dir>/harness.log: Optional harness log to align zero-second timestamp.
 
 CLI USAGE:
   python3 scripts/plotting/plot_epp_backend_state_updates.py <run_dir_or_epp_log> [--output-dir OUT_DIR]
 
 TECHNICAL DETAILS:
+  - Log Target Substring: Filtered via module constant REFRESH_METRICS_LOG_MSG.
+  - Metric Definitions: Extracted dynamically using top-level METRICS_CONFIG table.
   - X-Axis: Relative Benchmark Time (sec)
-  - Y-Axis: Metric Value (Count / Percent)
-  - Details: Parses regex matches for WaitingQueueSize, RunningRequestsSize, and
-             KVCacheUsagePercent from EPP state refresh payloads per pod.
+  - Y-Axis: Metric Value (Count / Percent / Milliseconds)
 ===============================================================================
 """
 import argparse
@@ -33,6 +34,70 @@ from collections import defaultdict
 import datetime
 import calendar
 
+# Target log message substring for filtering EPP metric updates
+REFRESH_METRICS_LOG_MSG = "Refreshed metrics"
+
+# Top-level list of supported metrics and their extraction specifications
+METRICS_CONFIG = [
+    {
+        "key": "WaitingQueueSize",
+        "title": "Waiting Queue Size",
+        "filename": "epp_refreshed_queue_depth_timeseries.png",
+        "pattern": re.compile(r'WaitingQueueSize:(\d+)'),
+        "type": int,
+        "integer_y": True,
+    },
+    {
+        "key": "RunningRequestsSize",
+        "title": "Running Requests",
+        "filename": "epp_refreshed_running_requests_timeseries.png",
+        "pattern": re.compile(r'RunningRequestsSize:(\d+)'),
+        "type": int,
+        "integer_y": True,
+    },
+    {
+        "key": "KVCacheUsagePercent",
+        "title": "KV Cache Usage (%)",
+        "filename": "epp_refreshed_kv_cache_usage_timeseries.png",
+        "pattern": re.compile(r'KVCacheUsagePercent:([\d.eE+-]+)'),
+        "type": float,
+        "scale": 100.0,
+        "integer_y": False,
+    },
+    {
+        "key": "NumPrefillComputedTokens",
+        "title": "Num Prefill Computed Tokens",
+        "filename": "epp_refreshed_num_prefill_computed_tokens_timeseries.png",
+        "pattern": re.compile(r'NumPrefillComputedTokens:(\d+)'),
+        "type": int,
+        "integer_y": True,
+    },
+    {
+        "key": "NumPrefillCachedTokens",
+        "title": "Num Prefill Cached Tokens",
+        "filename": "epp_refreshed_num_prefill_cached_tokens_timeseries.png",
+        "pattern": re.compile(r'NumPrefillCachedTokens:(\d+)'),
+        "type": int,
+        "integer_y": True,
+    },
+    {
+        "key": "NumPrefillTotalTokens",
+        "title": "Num Prefill Total Tokens",
+        "filename": "epp_refreshed_num_prefill_total_tokens_timeseries.png",
+        "pattern": re.compile(r'NumPrefillTotalTokens:(\d+)'),
+        "type": int,
+        "integer_y": True,
+    },
+    {
+        "key": "BatchExecutionLatencyMs",
+        "title": "Batch Execution Latency (ms)",
+        "filename": "epp_refreshed_batch_execution_latency_ms_timeseries.png",
+        "pattern": re.compile(r'BatchExecutionLatencyMs:([\d.eE+-]+)'),
+        "type": float,
+        "integer_y": False,
+    },
+]
+
 def plot_refreshed_metrics(log_path, output_path=None):
     if os.path.isdir(log_path):
         log_path = os.path.join(log_path, "epp.log")
@@ -42,8 +107,8 @@ def plot_refreshed_metrics(log_path, output_path=None):
         
     print(f"Reading EPP logs from: {log_path}...")
     
-    # pod_name -> [(relative_time, queue_size)]
-    pod_data = defaultdict(list)
+    # pod_name -> {metric_key: [(relative_time, value)]}
+    pod_metric_data = defaultdict(lambda: defaultdict(list))
     
     # Parse harness.log in the same directory for Stage 0 Start to align timelines
     run_dir = os.path.dirname(log_path)
@@ -79,14 +144,10 @@ def plot_refreshed_metrics(log_path, output_path=None):
             print(f"Warning: Failed to parse harness.log: {e}", file=sys.stderr)
             
     raw_entries = []
-    # Regex to extract metrics from the Go struct string
-    qsize_pattern = re.compile(r'WaitingQueueSize:(\d+)')
-    rreq_pattern = re.compile(r'RunningRequestsSize:(\d+)')
-    kv_pattern = re.compile(r'KVCacheUsagePercent:([\d.eE+-]+)')
     
     with open(log_path, 'r') as f:
         for line in f:
-            if 'Refreshed metrics' not in line:
+            if REFRESH_METRICS_LOG_MSG not in line:
                 continue
             try:
                 entry = json.loads(line)
@@ -99,15 +160,19 @@ def plot_refreshed_metrics(log_path, output_path=None):
                     clean_pod = pod_name.split("-rank-")[0]
                     pod_hash = clean_pod[-5:] if len(clean_pod) >= 5 else clean_pod
                     
-                    qsize_match = qsize_pattern.search(updated_str)
-                    rreq_match = rreq_pattern.search(updated_str)
-                    kv_match = kv_pattern.search(updated_str)
+                    extracted_values = {}
+                    for m_cfg in METRICS_CONFIG:
+                        key = m_cfg["key"]
+                        match = m_cfg["pattern"].search(updated_str)
+                        if match:
+                            val = m_cfg["type"](match.group(1))
+                            if "scale" in m_cfg:
+                                val *= m_cfg["scale"]
+                            extracted_values[key] = val
+                        else:
+                            extracted_values[key] = None
                     
-                    q_size = int(qsize_match.group(1)) if qsize_match else 0
-                    r_req = int(rreq_match.group(1)) if rreq_match else 0
-                    kv_pct = float(kv_match.group(1)) * 100.0 if kv_match else 0.0
-                    
-                    raw_entries.append((ts, pod_hash, q_size, r_req, kv_pct))
+                    raw_entries.append((ts, pod_hash, extracted_values))
             except json.JSONDecodeError:
                 continue
                 
@@ -123,46 +188,49 @@ def plot_refreshed_metrics(log_path, output_path=None):
         
     plot_start_ts = start_time - 5
     
-    # pod_name -> list of (rel_time, q_size, r_req, kv_pct)
-    for ts, pod, q_size, r_req, kv_pct in raw_entries:
+    for ts, pod, values in raw_entries:
         if ts >= plot_start_ts:
             rel_time = ts - start_time
-            pod_data[pod].append((rel_time, q_size, r_req, kv_pct))
-            
-    if not any(pod_data.values()):
-        print("Error: No data points found within the active benchmark time window.", file=sys.stderr)
-        sys.exit(1)
-        
+            for key, val in values.items():
+                if val is not None:
+                    pod_metric_data[key][pod].append((rel_time, val))
+                    
     total_logs = len(raw_entries)
     duration = raw_entries[-1][0] - raw_entries[0][0]
     avg_freq = total_logs / duration if duration > 0 else 0
     print(f"Parsed {total_logs} 'Refreshed metrics' logs over {duration:.2f} seconds.")
     print(f"Average global logging frequency: {avg_freq:.2f} Hz ({avg_freq/3:.2f} Hz per pod)")
     
-    sorted_pods = sorted(pod_data.keys())
-    cmap = matplotlib.colormaps["tab10"]
-    pod_colors = {pod: cmap(i % 10) for i, pod in enumerate(sorted_pods)}
-    
-    all_times = [pt[0] for points in pod_data.values() for pt in points]
-    last_time = max(all_times) if all_times else 0
-
-    metrics_config = [
-        ("Waiting Queue Size", "epp_refreshed_queue_depth_timeseries.png", 1, True),
-        ("Running Requests", "epp_refreshed_running_requests_timeseries.png", 2, True),
-        ("KV Cache Usage (%)", "epp_refreshed_kv_cache_usage_timeseries.png", 3, False)
-    ]
-
     output_dir = output_path if (output_path and os.path.isdir(output_path)) else (os.path.dirname(output_path) if output_path else os.path.join(run_dir, "plots", "epp"))
     os.makedirs(output_dir, exist_ok=True)
 
-    for metric_title, filename, idx, integer_y in metrics_config:
+    for m_cfg in METRICS_CONFIG:
+        key = m_cfg["key"]
+        metric_title = m_cfg["title"]
+        filename = m_cfg["filename"]
+        integer_y = m_cfg["integer_y"]
+
+        pod_data = pod_metric_data[key]
+        if not pod_data or not any(len(pts) > 0 for pts in pod_data.values()):
+            print(f"⚠️ Warning: No log data found for '{metric_title}' ({key}). Skipping plot.", file=sys.stderr)
+            continue
+
+        sorted_pods = sorted(pod_data.keys())
+        cmap = matplotlib.colormaps["tab10"]
+        pod_colors = {pod: cmap(i % 10) for i, pod in enumerate(sorted_pods)}
+        all_times = [pt[0] for points in pod_data.values() for pt in points]
+        last_time = max(all_times) if all_times else 0
+
         plt.figure(figsize=(12, 6))
         ax = plt.gca()
 
+        has_non_zero = False
         for pod in sorted_pods:
             pts = sorted(pod_data[pod], key=lambda x: x[0])
             times = [pt[0] for pt in pts]
-            vals = [pt[idx] for pt in pts]
+            vals = [pt[1] for pt in pts]
+            if any(v > 0 for v in vals):
+                has_non_zero = True
             color = pod_colors[pod]
             plt.step(times, vals, label=f"Pod {pod}", where='post', alpha=0.8, linewidth=1.5, color=color)
 

@@ -116,13 +116,29 @@ def main():
 
     if os.path.exists(epp_log_path):
         idx = 0
+        current_req_tputs = []
         with open(epp_log_path) as f:
             for line in f:
-                if "PrefixCacheAffinityFilter:" in line:
+                if "PrefixCacheAffinityFilter: calculated endpoint TTFT" in line:
+                    try:
+                        data = json.loads(line)
+                        tp = data.get("throughput")
+                        if tp and tp > 0:
+                            current_req_tputs.append(tp)
+                    except Exception:
+                        pass
+                elif "PrefixCacheAffinityFilter:" in line:
                     try:
                         data = json.loads(line)
                         msg = data.get("msg", "")
-                        tput = data.get("prefillThroughput", 15928)
+                        
+                        # Use average dynamic throughput if captured for this request decision
+                        if current_req_tputs:
+                            tput = sum(current_req_tputs) / len(current_req_tputs)
+                        else:
+                            tput = data.get("prefillThroughput", 15928)
+                        current_req_tputs = []
+
                         sticky_ttft = data.get("bestStickyTTFT", 0)
                         non_sticky_ttft = data.get("bestNonStickyTTFT", 0)
 

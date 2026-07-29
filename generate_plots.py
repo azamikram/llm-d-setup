@@ -15,6 +15,7 @@ import os
 import sys
 import subprocess
 import glob
+import experiment_common as common
 
 # Category preset map
 PLOT_CATEGORIES = {
@@ -108,6 +109,14 @@ def main():
     
     if not os.path.exists(run_dir):
         print(f"⚠️ Warning: Target run directory does not exist: {run_dir}", file=sys.stderr)
+    else:
+        # Check if run_dir is a parent usecase directory containing timestamp folders
+        has_direct_logs = any(os.path.exists(os.path.join(run_dir, f)) for f in ["per_request_lifecycle_metrics.json", "epp.log", "harness.log", "extract_poisson.csv"])
+        if not has_direct_logs:
+            latest_run = common.get_latest_run_dir(run_dir)
+            if latest_run:
+                print(f"ℹ️ Auto-resolved usecase parent directory to latest run: {latest_run}")
+                run_dir = latest_run
         
     scripts_to_run = resolve_plot_scripts(args.plots)
     print(f"📊 Pipeline Plotting Execution Plan ({len(scripts_to_run)} plotters):")
