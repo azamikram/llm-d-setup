@@ -144,6 +144,12 @@ if [ -n "$PROJECT" ]; then
 fi
 echo "=================================================================="
 
+# Check if namespace exists
+if ! kubectl get namespace "${NAMESPACE}" >/dev/null 2>&1; then
+  echo "❌ Error: Namespace '${NAMESPACE}' does not exist."
+  exit 1
+fi
+
 # 1. Upgrade/Install EPP Helm Chart and Restart
 if [ "$SKIP_DEPLOY" = "false" ]; then
   HELM_ARGS=(
