@@ -28,36 +28,27 @@ workload:
       num_workers: 4
       stages:
         - rate: 1
-          duration: 1
+          duration: 10
 
-        - rate: 2
+        - rate: 4
           duration: 30
-        # - rate: 4
-        #   duration: 30
-        # - rate: 6
-        #   duration: 30
-        # - rate: 8
-        #   duration: 30
-        # - rate: 10
-        #   duration: 30
-        # - rate: 12
-        #   duration: 30
-        # - rate: 14
-        #   duration: 30
-        # - rate: 16
-        #   duration: 30
+        - rate: 8
+          duration: 30
+        - rate: 16
+          duration: 30
     data:
       type: conversation_replay
       conversation_replay:
         seed: 42
-        num_conversations: 1000
+        num_conversations: 10
         shared_system_prompt_len: 3000
+        # Azam: My model's max length is 40960 so need to trim this down to be manageable
         dynamic_system_prompt_len:
           type: uniform
-          min: 15000
-          max: 100000
-          mean: 55000
-          std_dev: 25000
+          min: 5000
+          max: 20000
+          mean: 10000
+          std_dev: 2500
         turns_per_conversation:
           type: normal
           min: 2

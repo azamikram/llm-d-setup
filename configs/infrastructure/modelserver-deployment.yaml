@@ -48,8 +48,7 @@ spec:
         - --gpu-memory-utilization=0.60
         - --enable-prefix-caching
         - --enable-prompt-tokens-details
-        - --otlp-traces-endpoint=http://otel-collector:4317
-        - --collect-detailed-traces=all
+        - --enable-logging-iteration-details
         - --enable-zmq-metrics
         - --zmq-metrics-endpoint=tcp://*:5556
         command:

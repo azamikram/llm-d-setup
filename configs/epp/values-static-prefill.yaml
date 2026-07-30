@@ -8,6 +8,9 @@ inferenceExtension:
         - type: approx-prefix-cache-producer
         - type: inflight-load-producer
         - type: prefix-cache-affinity-filter
+          parameters:
+            affinityThreshold: 0.30
+            maxTTFTPenaltyMs: 500
         - type: token-load-scorer
         schedulingProfiles:
         - name: default
