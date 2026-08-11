@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Script to parse subscriber benchmark logs and plot deltas."""
+"""Parses ZeroMQ subscriber benchmark logs and visualizes arrival latency metrics.
+
+Extracts microsecond delta arrays from log delimiters (=== BENCHMARK DATA START/END ===),
+computes statistical percentiles (Mean, p50, p90, p99, p99.9), and generates:
+1. A time-series plot of arrival delta over elapsed experiment time.
+2. A log-scale histogram of inter-arrival distribution (jitter).
+
+Usage:
+    python3 plot_benchmark.py <path_to_subscriber.log> [output_image_path.png]
+"""
 
 import sys
 import json

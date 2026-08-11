@@ -19,6 +19,7 @@ var (
 	benchmarkDuration = flag.Int("benchmark_duration", 60, "Duration of the benchmark active window in seconds")
 )
 
+// State represents the deserialized MessagePack payload from the publisher.
 type State struct {
 	PublisherID    string         `msgpack:"publisher_id"`
 	Timestamp      int64          `msgpack:"timestamp"`
@@ -26,9 +27,10 @@ type State struct {
 	Payload        map[string]any `msgpack:"payload"`
 }
 
+// subscriberServer manages the in-memory pool of model server states.
 type subscriberServer struct {
 	mu            sync.Mutex
-	publisherPool map[string]*State
+	publisherPool map[string]*State // Thread-safe state map keyed by publisher ID
 }
 
 func main() {
@@ -36,6 +38,7 @@ func main() {
 	log.SetOutput(os.Stdout)
 
 	ctx := context.Background()
+	// Initialize ZeroMQ SUB socket with unique identity
 	sub := zmq4.NewSub(ctx, zmq4.WithID(zmq4.SocketIdentity("sub-server")))
 	defer sub.Close()
 
@@ -45,7 +48,7 @@ func main() {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
-	// Subscribe to all topics (empty string matches everything)
+	// Subscribe to all topics (empty string matches all incoming frames)
 	if err := sub.SetOption(zmq4.OptionSubscribe, ""); err != nil {
 		log.Fatalf("failed to subscribe: %v", err)
 	}

@@ -8,7 +8,7 @@ message State {
   string publisher_id = 1;      // Identifies the publisher (client) in the subscriber's pool
   int64 timestamp = 2;          // When the state was published
   int32 sequence_number = 3;    // Sequence counter
-  string payload = 4;           // The actual state data (random for now)
+  string payload = 4;           // State metric payload (e.g. queue_length, cache occupancy)
 }
 
 message PublishRequest {

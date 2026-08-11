@@ -1,4 +1,10 @@
-"""Python gRPC client to publish state via Client Streaming (multi-threaded GIL demo)."""
+"""Python gRPC client simulating a Model Server publishing internal state to EPP.
+
+Features:
+- Client-streaming gRPC state updates over HTTP/2.
+- High-precision busy-wait sleep for accurate sub-5ms publish rates.
+- Background CPU load simulation to quantify Python GIL contention under concurrent serving load.
+"""
 
 import time
 import random
@@ -10,18 +16,19 @@ import threading
 import math
 import grpc
 
-# Assumes generated stubs are in the same directory or in python path.
+# Generated stubs produced by setup.sh
 import publisher.pubsub_pb2 as pubsub_pb2
 import publisher.pubsub_pb2_grpc as pubsub_pb2_grpc
 
-# Global event to signal graceful shutdown
+# Global event to signal graceful shutdown across threads
 shutdown_event = threading.Event()
 
-# Shared State
+# Shared state simulating model server queue length
 queue_length = 0
 state_lock = threading.Lock()
 
 def signal_handler(signum, frame):
+  """Catches SIGINT (Ctrl+C) to gracefully terminate generator and close stream."""
   print("\n[PUBLISHER] Graceful shutdown requested. Closing stream...")
   shutdown_event.set()
 
@@ -33,20 +40,27 @@ def generate_random_string(length=10):
   return "".join(random.choice(letters) for _ in range(length))
 
 def high_res_sleep(duration):
-  """High-precision sleep using a busy-wait spin-lock (microsecond accuracy)."""
+  """High-precision sleep using a busy-wait spin-lock.
+  
+  Standard OS time.sleep() has a granularity of 1-15ms on Linux, introducing significant
+  jitter for high-frequency (sub-5ms) benchmark targets. Busy-waiting provides microsecond accuracy.
+  """
   target = time.perf_counter() + duration
   while time.perf_counter() < target:
     pass
 
 def cpu_bound_work(complexity=5000):
-  """Simulates CPU-bound request processing to occupy the GIL."""
+  """Simulates CPU-bound request processing (e.g. tokenization / prefill orchestration) to occupy the GIL."""
   val = 0.0
   for i in range(complexity):
     val += math.sin(i) * math.cos(i)
   return val
 
 def request_server_simulator():
-  """Background thread simulating incoming user requests and CPU serving load."""
+  """Background thread simulating concurrent inference requests and CPU load.
+  
+  Contends with the gRPC network publishing thread for the Python GIL and the shared state lock.
+  """
   global queue_length
   print("[PUBLISHER] Starting CPU-bound Request Server Simulator thread...")
   
@@ -60,11 +74,11 @@ def request_server_simulator():
       change = random.choice([-2, -1, 1, 2, 3])
       queue_length = max(0, queue_length + change)
       
-    # Small sleep to yield CPU occasionally, but keep it high-frequency
+    # Small sleep to yield CPU occasionally
     time.sleep(0.001) 
 
 def state_generator(publisher_id, interval, benchmark_mode):
-  """Generator that reads shared queue state under lock and yields it to gRPC."""
+  """Generator yielding state updates to gRPC client-streaming RPC."""
   global queue_length
   seq_num = 0
   last_report = time.time()

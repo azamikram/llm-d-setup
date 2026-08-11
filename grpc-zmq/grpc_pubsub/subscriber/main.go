@@ -24,23 +24,26 @@ var (
 	benchmarkDuration = flag.Int("benchmark_duration", 60, "Duration of the benchmark active window in seconds")
 )
 
+// subscriberServer implements the gRPC StateSubscriber service.
+// It maintains an in-memory pool of all active publisher states and measures arrival latencies.
 type subscriberServer struct {
 	pb.UnimplementedStateSubscriberServer
 	mu            sync.Mutex
-	publisherPool map[string]*pb.State // Internal state tracking for all publishers
+	publisherPool map[string]*pb.State // Thread-safe state map keyed by publisher ID
 }
 
 // PublishStateStream implements the client-streaming RPC.
-// It receives a stream of PublishRequests and returns a single StreamSummary when the client closes the stream.
+// Receives a stream of State updates from a publisher. In benchmark mode, measures inter-arrival
+// latency deltas in microseconds across an active measurement window.
 func (s *subscriberServer) PublishStateStream(stream pb.StateSubscriber_PublishStateStreamServer) error {
 	var pubID string
 	var count int32
 
-	// Benchmark active window state
+	// Benchmark active window state machine
 	var benchmarkActive bool
 	var benchmarkStartTime time.Time
 	var lastArrival time.Time
-	var deltas []int64 // Stored in microseconds
+	var deltas []int64 // Inter-arrival intervals stored in microseconds
 
 	duration := time.Duration(*benchmarkDuration) * time.Second
 
