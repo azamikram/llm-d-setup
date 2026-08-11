@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: subscriber
+  namespace: grpc-ns
+  labels:
+    app: subscriber
+spec:
+  ports:
+  - port: 50051
+    targetPort: 50051
+    protocol: TCP
+    name: grpc
+  selector:
+    app: subscriber
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subscriber
+  namespace: grpc-ns
+  labels:
+    app: subscriber
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: subscriber
+  template:
+    metadata:
+      labels:
+        app: subscriber
+    spec:
+      containers:
+      - name: subscriber
+        image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/grpc-subscriber:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 50051
+        args:
+        - "--port=50051"
+        - "--benchmark"
+        - "--benchmark_duration={{DURATION}}"
+        - "--insecure"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: publisher
+  namespace: grpc-ns
+  labels:
+    app: publisher
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: publisher
+  template:
+    metadata:
+      labels:
+        app: publisher
+    spec:
+      containers:
+      - name: publisher
+        image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/grpc-publisher:latest
+        imagePullPolicy: Always
+        args:
+        - "--host=subscriber"
+        - "--port=50051"
+        - "--interval={{INTERVAL}}"
+        - "--benchmark"
+        - "--insecure"
+        - "--simulate_load"

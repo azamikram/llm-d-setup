@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: publisher
+  namespace: zmq-ns
+  labels:
+    app: publisher
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: publisher
+  template:
+    metadata:
+      labels:
+        app: publisher
+    spec:
+      containers:
+      - name: publisher
+        image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/zmq-publisher:latest
+        imagePullPolicy: Always
+        args:
+        - "--host={{SUBSCRIBER_IP}}"
+        - "--port=5556"
+        - "--interval={{INTERVAL}}"
+        - "--benchmark"
+        - "--simulate_load"
