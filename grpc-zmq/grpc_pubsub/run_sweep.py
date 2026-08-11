@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+"""Automated Kubernetes parameter sweep runner for gRPC Pub/Sub benchmarks.
+
+Sweeps through configurable message publish intervals, deploys subscriber/publisher
+pods to Kubernetes, collects microsecond arrival telemetry from subscriber logs,
+generates time-series/histogram plots, and records summary statistics in CSV.
+"""
+
 import subprocess
 import time
 import json
@@ -7,6 +14,7 @@ import os
 import numpy as np
 import matplotlib.pyplot as plt
 
+# Benchmark intervals in milliseconds to evaluate
 INTERVALS_MS = [0.1, 0.5, 1.0, 5.0, 10.0]
 DURATION_SEC = 60
 NAMESPACE = "grpc-ns"

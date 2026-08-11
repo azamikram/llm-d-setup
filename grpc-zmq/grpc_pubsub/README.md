@@ -1,30 +1,34 @@
-# gRPC Pub/Sub State Synchronization Example (Go & Python)
+# gRPC Pub/Sub State Synchronization Benchmark (Go & Python)
 
-This project demonstrates a **Publisher/Subscriber (Pub/Sub)** architecture using gRPC:
-*   **Python Clients (Publishers)**: Periodically publish their internal state. Each publisher has a unique ID.
-*   **Go Server (Subscriber)**: Subscribes to all active publishers, maintains a dynamic state pool (internal memory), and visualizes the pool state in real-time.
+This project benchmarks **gRPC Client Streaming** for real-time state synchronization between a **Model Server** (Python client publisher) and an **Endpoint Picker / EPP** (Go server subscriber).
 
-Supports both **Local Loopback (Secure)** and **Remote Network (Insecure)** connections, with a built-in **Benchmark Mode** for high-frequency throughput testing.
+---
+
+## Architecture Overview
+
+* **Python Client (`publisher/main.py`)**:
+  * Simulates a model serving worker streaming internal metrics (e.g., queue lengths, iteration state).
+  * Uses gRPC client streaming RPC (`PublishStateStream`) defined in [`pubsub.proto`](file:///usr/local/google/home/azamikram/llm-d-setup/grpc-zmq/grpc_pubsub/pubsub.proto).
+  * Includes a busy-wait spin-lock for high-precision sub-5ms publish intervals (`--interval=0.001`).
+  * Supports simulated CPU-bound request processing (`--simulate_load`) to evaluate Python GIL contention impact on state publishing.
+* **Go Server (`subscriber/main.go`)**:
+  * Simulates the Endpoint Picker (EPP) receiving streamed states from active model replicas.
+  * Maintains an in-memory thread-safe state pool (`map[string]*pb.State`).
+  * In `--benchmark` mode, tracks microsecond-accurate arrival deltas across an active window (`--benchmark_duration=60`) and dumps telemetry for automated visualization.
 
 ---
 
 ## Prerequisites
 
-Ensure you have the following installed on your gLinux system:
-*   Go (1.20+)
-*   Python (3.9+)
-*   Docker (for containerization)
-*   `kubectl` and a local Kubernetes cluster (e.g., Minikube, Kind, or GKE)
+* Go (1.20+)
+* Python (3.9+)
+* Docker & `kubectl` (if deploying to Kubernetes)
 
-### Install gLinux System Packages (Local Run Only)
-To bypass internal python package restrictions (Airlock) and ensure virtual environment support for local runs:
-```bash
-sudo apt-get install -y python3-venv python3-grpcio python3-grpc-tools
-```
+---
 
-## Environment Setup
+## Setup
 
-Always run the setup script first to generate the gRPC stubs and resolve Go dependencies:
+Run the bootstrap script to generate Python stubs, install local Go protoc plugins, and generate Go pb packages:
 
 ```bash
 chmod +x setup.sh
@@ -33,92 +37,59 @@ chmod +x setup.sh
 
 ---
 
-## Running Locally (Host Loopback)
+## Running Locally
 
-### 1. Start the Go Subscriber (Server)
-Run in benchmark mode (quiet, throughput stats) or normal mode (verbose, pool visualization):
-
+### 1. Start Go Subscriber
 ```bash
-# Normal Mode (Verbose)
-go run subscriber/main.go --port=50051
+# Benchmark Mode (records arrival deltas, quiet)
+go run subscriber/main.go --port=50051 --benchmark --benchmark_duration=60
 
-# Benchmark Mode (Quiet, 1s telemetry)
-go run subscriber/main.go --port=50051 --benchmark
+# Normal Mode (verbose pool state visualization)
+go run subscriber/main.go --port=50051
 ```
 
-### 2. Start Python Publishers (Clients)
-Open a new terminal, activate the venv, and run the publisher:
-
+### 2. Start Python Publisher
 ```bash
 source venv/bin/activate
 
+# Benchmark Mode with CPU load simulation (1ms interval / 1000 Hz)
+python3 publisher/main.py --port=50051 --interval=0.001 --benchmark --simulate_load
+
 # Normal Mode (2s interval)
-python3 publisher/main.py --port=50051 --interval=2
-
-# Benchmark Mode (1ms interval / 1000 Hz)
-python3 publisher/main.py --port=50051 --interval=0.001 --benchmark
+python3 publisher/main.py --port=50051 --interval=2.0
 ```
 
 ---
 
-## Running on Kubernetes (Real Network Test)
+## Kubernetes Benchmarking
 
-To test the performance of the client streaming over an actual virtual network, you can deploy the subscriber and publishers as Kubernetes pods.
-
-### 1. Build the Container Images
-First, ensure you have run `./setup.sh` locally to generate the stubs. Then build the Docker images:
+### Automated Parameter Sweep
+Use [`run_sweep.py`](file:///usr/local/google/home/azamikram/llm-d-setup/grpc-zmq/grpc_pubsub/run_sweep.py) to run an automated sweep across multiple target intervals (0.1ms, 0.5ms, 1.0ms, 5.0ms, 10.0ms):
 
 ```bash
-# Build Go Subscriber
+python3 run_sweep.py
+```
+
+Outputs:
+* `sweep_results.csv`: Table containing Mean and P99 latencies per interval.
+* `benchmark_plot_<interval>ms.png`: Time-series and log-scale distribution plots.
+
+### Manual Container Build & Deployment
+```bash
+# 1. Build images
 docker build -t grpc-subscriber:latest -f subscriber/Dockerfile .
-
-# Build Python Publisher
 docker build -t grpc-publisher:latest -f publisher/Dockerfile .
-```
 
-### 2. Load Images into your Local Cluster (if using Minikube/Kind)
-```bash
-# For Minikube:
-minikube image load grpc-subscriber:latest
-minikube image load grpc-publisher:latest
-
-# For Kind:
-kind load docker-image grpc-subscriber:latest grpc-publisher:latest
-```
-
-### 3. Deploy to Kubernetes
-Apply the single manifest which creates the Subscriber Service, Subscriber Deployment, and Publisher Deployment:
-
-```bash
+# 2. Deploy using template
+sed -e 's/{{INTERVAL}}/0.001000/g' -e 's/{{DURATION}}/60/g' kubernetes.yaml.template > kubernetes.yaml
 kubectl apply -f kubernetes.yaml
+
+# 3. View telemetry
+kubectl logs -n grpc-ns -f deployment/subscriber
 ```
 
-### 4. Monitor the Experiment
-Watch the subscriber receive updates over the network in real-time:
-
+### Standalone Plotting
+To plot results from a saved subscriber log:
 ```bash
-# View Go Subscriber benchmark telemetry
-kubectl logs -f deployment/subscriber
-
-# View Python Publisher send rate
-kubectl logs -f deployment/publisher
+python3 plot_benchmark.py <path_to_subscriber.log> [output_image_path.png]
 ```
-
-### 5. Scale the Experiment (Multiple Publishers)
-Scale the publisher deployment to see the Go subscriber manage a pool of multiple high-frequency streaming clients concurrently:
-
-```bash
-kubectl scale deployment/publisher --replicas=3
-```
-
----
-
-## Project Structure
-*   `pubsub.proto`: Protocol buffer definition.
-*   `subscriber/main.go`: Go gRPC server (Subscriber) with pool tracking and benchmark mode.
-*   `publisher/main.py`: Python gRPC client (Publisher) with streaming and benchmark mode.
-*   `subscriber/Dockerfile`: Multi-stage Dockerfile for the Go subscriber.
-*   `publisher/Dockerfile`: Dockerfile for the Python publisher.
-*   `kubernetes.yaml`: Kubernetes Service and Deployment manifests.
-*   `setup.sh`: Environment bootstrap script.
-*   `README.md`: Setup and run instructions.

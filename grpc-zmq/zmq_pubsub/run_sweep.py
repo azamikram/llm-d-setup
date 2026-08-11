@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
+"""Automated Kubernetes parameter sweep runner for ZeroMQ PUB/SUB benchmarks.
+
+Deploys the Go ZMQ subscriber, resolves the dynamically assigned subscriber Pod IP,
+injects parameters into the Python publisher deployment, collects microsecond arrival
+telemetry, generates plots, and writes summary statistics to CSV.
+"""
+
 import subprocess
 import time
 import sys
-
 import json
 import csv
 import os
@@ -10,6 +16,7 @@ import re
 import numpy as np
 import matplotlib.pyplot as plt
 
+# Benchmark intervals in milliseconds to evaluate
 INTERVALS_MS = [0.1, 0.5, 1.0, 5.0, 10.0]
 DURATION_SEC = 60
 NAMESPACE = "zmq-ns"
@@ -17,10 +24,6 @@ SUB_TEMPLATE_PATH = "subscriber.yaml.template"
 PUB_TEMPLATE_PATH = "publisher.yaml.template"
 SUB_CONFIG_PATH = "subscriber.yaml"
 PUB_CONFIG_PATH = "publisher.yaml"
-
-def get_subscriber_ip():
-    cmd = ["kubectl", "get", "pods", "-n", NAMESPACE, "-l", "app=subscriber", "-o", "jsonpath={.items[0].status.podIP}"]
-    return run_cmd(cmd)
 CSV_PATH = "sweep_results.csv"
 
 def run_cmd(cmd, shell=False):
@@ -28,6 +31,10 @@ def run_cmd(cmd, shell=False):
     if res.returncode != 0:
         raise Exception(f"Command failed: {cmd}\nError: {res.stderr}")
     return res.stdout.strip()
+
+def get_subscriber_ip():
+    cmd = ["kubectl", "get", "pods", "-n", NAMESPACE, "-l", "app=subscriber", "-o", "jsonpath={.items[0].status.podIP}"]
+    return run_cmd(cmd)
 
 def get_subscriber_pod():
     cmd = ["kubectl", "get", "pods", "-n", NAMESPACE, "-l", "app=subscriber", "-o", "jsonpath={.items[0].metadata.name}"]

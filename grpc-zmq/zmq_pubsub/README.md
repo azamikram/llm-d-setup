@@ -1,30 +1,34 @@
-# ZMQ Pub/Sub State Synchronization Example (Go & Python)
+# ZeroMQ Pub/Sub State Synchronization Benchmark (Go & Python)
 
-This project demonstrates a **Publisher/Subscriber (Pub/Sub)** architecture using ZeroMQ (ZMQ) and Msgpack:
-*   **Python Clients (Publishers)**: Periodically publish their internal state. Each publisher has a unique ID.
-*   **Go Server (Subscriber)**: Subscribes to all active publishers, maintains a dynamic state pool (internal memory), and visualizes the pool state in real-time.
+This project benchmarks **ZeroMQ PUB/SUB with MessagePack** for real-time state synchronization between a **Model Server** (Python client publisher) and an **Endpoint Picker / EPP** (Go server subscriber).
 
-Supports both **Local Loopback** and **Remote Network** connections, with a built-in **Benchmark Mode** for high-frequency throughput testing.
+---
+
+## Architecture Overview
+
+* **Python Client (`publisher/main.py`)**:
+  * Simulates a model serving worker broadcasting state metrics (queue lengths, status) over a `zmq.PUB` socket.
+  * Encodes state using MessagePack (`msgpack`) for compact binary serialization.
+  * Includes a busy-wait spin-lock for high-precision sub-5ms publish intervals (`--interval=0.001`).
+  * Supports simulated CPU-bound request processing (`--simulate_load`) to evaluate Python GIL contention.
+* **Go Server (`subscriber/main.go`)**:
+  * Simulates the Endpoint Picker (EPP) listening on a `zmq.SUB` socket using `github.com/go-zeromq/zmq4`.
+  * Decodes MessagePack payloads and maintains an in-memory thread-safe state pool (`map[string]*State`).
+  * In `--benchmark` mode, tracks microsecond-accurate arrival deltas across an active window (`--benchmark_duration=60`) and dumps telemetry for plotting.
 
 ---
 
 ## Prerequisites
 
-Ensure you have the following installed on your gLinux system:
-*   Go (1.20+)
-*   Python (3.9+)
-*   Docker (for containerization)
-*   `kubectl` and a local Kubernetes cluster (e.g., Minikube, Kind, or GKE)
+* Go (1.20+)
+* Python (3.9+)
+* Docker & `kubectl` (if deploying to Kubernetes)
 
-### Install gLinux System Packages (Local Run Only)
-To bypass internal python package restrictions (Airlock) and ensure virtual environment support for local runs:
-```bash
-sudo apt-get install -y python3-venv python3-zmq python3-msgpack
-```
+---
 
-## Environment Setup
+## Setup
 
-Always run the setup script first to resolve dependencies:
+Run the bootstrap script to create the local Python virtual environment and initialize Go dependencies:
 
 ```bash
 chmod +x setup.sh
@@ -33,92 +37,49 @@ chmod +x setup.sh
 
 ---
 
-## Running Locally (Host Loopback)
+## Running Locally
 
-### 1. Start the Go Subscriber (Server)
-Run in benchmark mode (quiet, throughput stats) or normal mode (verbose, pool visualization):
-
+### 1. Start Go Subscriber
 ```bash
-# Normal Mode (Verbose)
-go run subscriber/main.go --port=5556
-
-# Benchmark Mode (Quiet, exits after duration)
+# Benchmark Mode (records arrival deltas, quiet)
 go run subscriber/main.go --port=5556 --benchmark --benchmark_duration=60
+
+# Normal Mode (verbose pool state visualization)
+go run subscriber/main.go --port=5556
 ```
 
-### 2. Start Python Publishers (Clients)
-Open a new terminal, activate the venv, and run the publisher:
-
+### 2. Start Python Publisher
 ```bash
 source venv/bin/activate
 
+# Benchmark Mode with CPU load simulation (1ms interval / 1000 Hz)
+python3 publisher/main.py --port=5556 --interval=0.001 --benchmark --simulate_load
+
 # Normal Mode (2s interval)
-python3 publisher/main.py --port=5556 --interval=2
-
-# Benchmark Mode (1ms interval / 1000 Hz)
-python3 publisher/main.py --port=5556 --interval=0.001 --benchmark
+python3 publisher/main.py --port=5556 --interval=2.0
 ```
 
 ---
 
-## Running on Kubernetes (Real Network Test)
+## Kubernetes Benchmarking
 
-To test the performance of the streaming over an actual virtual network, you can deploy the subscriber and publishers as Kubernetes pods.
-
-### 1. Build the Container Images
-Ensure you have run `./setup.sh` locally first. Then build the Docker images:
+### Automated Parameter Sweep
+Use [`run_sweep.py`](file:///usr/local/google/home/azamikram/llm-d-setup/grpc-zmq/zmq_pubsub/run_sweep.py) to run an automated sweep across multiple target intervals (0.1ms, 0.5ms, 1.0ms, 5.0ms, 10.0ms):
 
 ```bash
-# Build Go Subscriber
-docker build -t zmq-subscriber:latest -f subscriber/Dockerfile .
-
-# Build Python Publisher
-docker build -t zmq-publisher:latest -f publisher/Dockerfile .
+python3 run_sweep.py
 ```
 
-### 2. Load Images into your Local Cluster (if using Minikube/Kind)
+`run_sweep.py` automatically:
+1. Deploys the Go subscriber pod using [`subscriber.yaml.template`](file:///usr/local/google/home/azamikram/llm-d-setup/grpc-zmq/zmq_pubsub/subscriber.yaml.template).
+2. Dynamically queries the subscriber pod IP.
+3. Injects the subscriber IP and target interval into [`publisher.yaml.template`](file:///usr/local/google/home/azamikram/llm-d-setup/grpc-zmq/zmq_pubsub/publisher.yaml.template) and deploys the publisher pod.
+4. Waits for benchmark completion, parses logs, and produces:
+   * `sweep_results.csv`: Table containing Mean and P99 latencies per interval.
+   * `benchmark_plot_<interval>ms.png`: Time-series and log-scale distribution plots.
+
+### Standalone Plotting
+To plot results from a saved subscriber log:
 ```bash
-# For Minikube:
-minikube image load zmq-subscriber:latest
-minikube image load zmq-publisher:latest
-
-# For Kind:
-kind load docker-image zmq-subscriber:latest zmq-publisher:latest
+python3 plot_benchmark.py <path_to_subscriber.log> [output_image_path.png]
 ```
-
-### 3. Deploy to Kubernetes
-Apply the single manifest which creates the Namespace, Subscriber Service, Subscriber Deployment, and Publisher Deployment:
-
-```bash
-kubectl apply -f kubernetes.yaml
-```
-
-### 4. Monitor the Experiment
-Watch the subscriber receive updates over the network in real-time:
-
-```bash
-# View Go Subscriber benchmark telemetry
-kubectl logs -n zmq-ns -f deployment/subscriber
-
-# View Python Publisher send rate
-kubectl logs -n zmq-ns -f deployment/publisher
-```
-
-### 5. Scale the Experiment (Multiple Publishers)
-Scale the publisher deployment to see the Go subscriber manage a pool of multiple high-frequency streaming clients concurrently:
-
-```bash
-kubectl scale -n zmq-ns deployment/publisher --replicas=3
-```
-
----
-
-## Project Structure
-*   `subscriber/main.go`: Go ZMQ server (Subscriber) with pool tracking and benchmark mode.
-*   `publisher/main.py`: Python ZMQ client (Publisher) with streaming and benchmark mode.
-*   `subscriber/Dockerfile`: Multi-stage Dockerfile for the Go subscriber.
-*   `publisher/Dockerfile`: Dockerfile for the Python publisher.
-*   `kubernetes.yaml`: Kubernetes Service and Deployment manifests.
-*   `setup.sh`: Environment bootstrap script.
-*   `plot_benchmark.py`: Script to parse subscriber benchmark logs and plot deltas.
-*   `README.md`: Setup and run instructions.
