@@ -59,6 +59,7 @@ def run_benchmark(
     experiment_id,
     project=None,
     capture_epp_logs=False,
+    capture_gc_telemetry=False,
     dry_run=False,
     base_config=None
 ):
@@ -82,6 +83,8 @@ def run_benchmark(
         cmd += ["-p", project]
     if capture_epp_logs:
         cmd += ["-l"]
+    if capture_gc_telemetry:
+        cmd += ["-g"]
         
     if dry_run:
         print(f"   [DRY-RUN] Would execute with EXPERIMENT_ID={experiment_id}: {' '.join(cmd)}")
@@ -163,6 +166,11 @@ def add_common_arguments(parser, project_env):
         "--capture-epp-logs",
         action="store_true",
         help="Capture EPP logs during the run (default: false)."
+    )
+    parser.add_argument(
+        "--capture-gc-telemetry",
+        action="store_true",
+        help="Capture 1Hz EPP Go runtime GC & heap telemetry (default: false)."
     )
 
 
