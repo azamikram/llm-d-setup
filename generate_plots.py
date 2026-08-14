@@ -43,6 +43,11 @@ PLOT_CATEGORIES = {
         "plot_sweep_results.py",
         "plot_throughput_latency_sweep.py",
         "plot_refresh_interval_cdf_sweep.py"
+    ],
+    "gc_memory": [
+        "plot_gc_timelines.py",
+        "plot_gc_pause_cdf.py",
+        "plot_gc_sweep_scaling.py"
     ]
 }
 

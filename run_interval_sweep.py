@@ -104,6 +104,7 @@ def main():
             experiment_id=experiment_id,
             project=args.project,
             capture_epp_logs=args.capture_epp_logs,
+            capture_gc_telemetry=args.capture_gc_telemetry,
             dry_run=False
         )
         
@@ -121,6 +122,15 @@ def main():
         if interval != intervals[-1]:
             print(f"   Waiting {args.settle_time}s for GKE state to settle...")
             time.sleep(args.settle_time)
+
+    # Compile GC Sweep summary table if GC telemetry was captured
+    if args.capture_gc_telemetry:
+        print("\n📊 Generating GC Sweep Summary Table...")
+        gc_extract_cmd = ["python3", "scripts/metrics/extract_gc_metrics.py", sweep_output_dir]
+        try:
+            subprocess.run(gc_extract_cmd, cwd=setup_dir, check=True)
+        except subprocess.CalledProcessError as e:
+            print(f"⚠️ Warning: Failed to compile GC summary table: {e}", file=sys.stderr)
 
     print("==================================================================")
     print("✅ ALL INTERVAL SWEEP RUNS COMPLETED SUCCESSFULLY!")

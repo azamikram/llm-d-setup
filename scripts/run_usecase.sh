@@ -20,6 +20,7 @@ WORKLOAD_CONFIG="$WORKSPACE_ROOT/configs/workloads/bimodal.yaml"
 RUN_HARNESS_SCRIPT="$WORKSPACE_ROOT/scripts/run_harness.sh"
 RESULTS_ROOT_DIR="$WORKSPACE_ROOT/results"
 CAPTURE_EPP_LOGS="false"
+CAPTURE_GC_TELEMETRY="false"
 
 function show_usage {
   echo "Usage: $0 -u <usecase-name> [options]"
@@ -33,6 +34,7 @@ function show_usage {
   echo "    -v/--version          GAIE Helm chart version (default: $GAIE_VERSION)"
   echo "    -p/--project          GCP Project ID (required for extracting EPP/Prometheus metrics)"
   echo "    -l/--capture-epp-logs Capture EPP logs during the run (default: false)"
+  echo "    -g/--capture-gc-telemetry Capture 1Hz EPP Go runtime GC & heap telemetry (default: false)"
   echo "    -o/--output-dir       Custom exact output directory for results (overrides default structure)"
   echo "    --skip-deploy         Skip EPP deployment and restart (assume already deployed)"
   echo "    -h/--help             Show this help."
@@ -78,6 +80,9 @@ while [[ $# -gt 0 ]]; do
       ;;
     -l|--capture-epp-logs)
       CAPTURE_EPP_LOGS="true"
+      ;;
+    -g|--capture-gc-telemetry)
+      CAPTURE_GC_TELEMETRY="true"
       ;;
     -o|--output-dir)
       CUSTOM_OUTPUT_DIR="$2"
@@ -253,13 +258,16 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
   # Create the run folder early so we can save EPP logs to it
   mkdir -p "$RUN_FOLDER"
 
-  # Find the EPP pod name to stream its logs (only if capturing logs)
+  # Find the EPP pod name to stream its logs (only if capturing logs or GC telemetry)
   EPP_POD=""
   EPP_LOG_PID=""
-  if [ "$CAPTURE_EPP_LOGS" = "true" ]; then
+  GC_TEL_PID=""
+  if [ "$CAPTURE_EPP_LOGS" = "true" ] || [ "$CAPTURE_GC_TELEMETRY" = "true" ]; then
     # Matches any pod name containing '-epp-', excluding those that are terminating (have a deletionTimestamp)
     EPP_POD=$(kubectl get pods -n "$NAMESPACE" -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.metadata.deletionTimestamp}{"\n"}{end}' | awk '$2=="" {print $1}' | grep -E -- '-epp-[a-z0-9]+-[a-z0-9]+$' | head -n 1 || echo "")
-    
+  fi
+
+  if [ "$CAPTURE_EPP_LOGS" = "true" ]; then
     if [ -n "$EPP_POD" ]; then
       echo "   🎬 Starting live EPP log stream from pod '$EPP_POD'..."
       # Stream EPP logs in the background and redirect to the experiment folder
@@ -270,6 +278,16 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
     fi
   else
     echo "ℹ️  EPP log capture is disabled (use -l/--capture-epp-logs to enable)."
+  fi
+
+  if [ "$CAPTURE_GC_TELEMETRY" = "true" ]; then
+    if [ -n "$EPP_POD" ]; then
+      echo "   📡 Starting live 1Hz GC telemetry scraper on pod '$EPP_POD'..."
+      python3 "$WORKSPACE_ROOT/scripts/metrics/collect_gc_telemetry.py" --pod "$EPP_POD" --namespace "$NAMESPACE" --output-dir "$RUN_FOLDER" > "$RUN_FOLDER/collect_gc_telemetry.log" 2>&1 &
+      GC_TEL_PID=$!
+    else
+      echo "⚠️  Warning: Could not find EPP pod. GC telemetry will NOT be captured."
+    fi
   fi
 
   # Run workload with resolved config
@@ -285,6 +303,14 @@ while [ $ATTEMPT -le $MAX_ATTEMPTS ]; do
     kill "$EPP_LOG_PID" 2>/dev/null || true
     wait "$EPP_LOG_PID" 2>/dev/null || true
     echo "✅ EPP logs successfully saved to: $RUN_FOLDER/epp.log"
+  fi
+
+  # Stop GC telemetry scraper if it was started
+  if [ -n "$GC_TEL_PID" ]; then
+    echo "   🛑 Stopping GC telemetry scraper..."
+    kill -TERM "$GC_TEL_PID" 2>/dev/null || true
+    wait "$GC_TEL_PID" 2>/dev/null || true
+    echo "✅ GC telemetry successfully captured in: $RUN_FOLDER"
   fi
   
   # Cleanup workload config
@@ -413,6 +439,13 @@ if [ -d "$RUN_FOLDER" ]; then
     echo "   Running analyze_epp_logs.py..."
     python3 "$WORKSPACE_ROOT/scripts/analyze_epp_logs.py" "$RUN_FOLDER/epp.log" --output-dir "$RUN_FOLDER" > "$RUN_FOLDER/analyze_epp_logs.log" 2>&1
     echo "✅ EPP routing analysis successfully saved to: $RUN_FOLDER/routing_analysis.txt"
+  fi
+
+  # 4.6. Automatically Extract GC & Heap Metrics (if captured)
+  if [ -f "$RUN_FOLDER/raw_gc_telemetry.json" ] || [ -f "$RUN_FOLDER/raw_gc_telemetry.csv" ]; then
+    echo "   Running extract_gc_metrics.py..."
+    python3 "$WORKSPACE_ROOT/scripts/metrics/extract_gc_metrics.py" "$RUN_FOLDER" > "$RUN_FOLDER/extract_gc_metrics.log" 2>&1
+    echo "✅ GC metrics successfully extracted to: $RUN_FOLDER/gc_metrics.json"
   fi
 else
   echo "❌ Error: Run folder does not exist: $RUN_FOLDER"
