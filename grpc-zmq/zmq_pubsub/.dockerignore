@@ -1,0 +1,10 @@
+venv/
+bin/
+.git/
+.gitignore
+README.md
+kubernetes.yaml
+subscriber/Dockerfile
+publisher/Dockerfile
+*.png
+*.log

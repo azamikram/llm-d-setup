@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package grpc_pubsub;
+
+option go_package = "grpc-sample/pb";
+
+message State {
+  string publisher_id = 1;      // Identifies the publisher (client) in the subscriber's pool
+  int64 timestamp = 2;          // When the state was published
+  int32 sequence_number = 3;    // Sequence counter
+  string payload = 4;           // State metric payload (e.g. queue_length, cache occupancy)
+}
+
+message PublishRequest {
+  State state = 1;
+}
+
+message StreamSummary {
+  string publisher_id = 1;
+  int32 total_messages_received = 2;
+  bool success = 3;
+}
+
+service StateSubscriber {
+  // Client-side streaming: Client sends a stream of states, Server returns a single summary at the end
+  rpc PublishStateStream (stream PublishRequest) returns (StreamSummary);
+}

@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: subscriber
+  namespace: zmq-ns
+  labels:
+    app: subscriber
+spec:
+  ports:
+  - port: 5556
+    targetPort: 5556
+    protocol: TCP
+    name: zmq
+  selector:
+    app: subscriber
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subscriber
+  namespace: zmq-ns
+  labels:
+    app: subscriber
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: subscriber
+  template:
+    metadata:
+      labels:
+        app: subscriber
+    spec:
+      containers:
+      - name: subscriber
+        image: us-central1-docker.pkg.dev/bobzetian-gke-dev/azaminference/zmq-subscriber:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 5556
+        args:
+        - "--port=5556"
+        - "--benchmark"
+        - "--benchmark_duration={{DURATION}}"
